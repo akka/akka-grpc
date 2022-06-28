@@ -91,6 +91,7 @@ object Dependencies {
 
   object Protobuf {
     val protobufJava = "com.google.protobuf" % "protobuf-java" % Versions.googleProtobuf
+    val protobufJavaUtil = "com.google.protobuf" % "protobuf-java-util" % Versions.googleProtobuf
     val googleCommonProtos = "com.google.protobuf" % "protobuf-java" % Versions.googleProtobuf % "protobuf"
 
   }
@@ -118,6 +119,8 @@ object Dependencies {
     l ++= Seq(
       Compile.scalapbRuntime,
       Protobuf.protobufJava, // or else scalapb pulls older version in transitively
+      Protobuf.protobufJavaUtil,
+      Protobuf.googleCommonProtos,
       Compile.grpcProtobuf,
       Compile.grpcCore,
       Compile.grpcStub % "provided", // comes from the generators
