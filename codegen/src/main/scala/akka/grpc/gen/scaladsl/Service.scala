@@ -19,6 +19,7 @@ case class Service(
     serverPowerApi: Boolean,
     usePlayActions: Boolean,
     scala3Sources: Boolean,
+    enableHttpTranscoding: Boolean,
     options: com.google.protobuf.DescriptorProtos.ServiceOptions,
     comment: Option[String] = None) {
   def serializers: Seq[Serializer] = (methods.map(_.deserializer) ++ methods.map(_.serializer)).distinct
@@ -33,7 +34,8 @@ object Service {
       serviceDescriptor: ServiceDescriptor,
       serverPowerApi: Boolean,
       usePlayActions: Boolean,
-      scala3Sources: Boolean): Service = {
+      scala3Sources: Boolean,
+      enableHttpTranscoding: Boolean): Service = {
     implicit val ops: DescriptorImplicits =
       DescriptorImplicits.fromCodeGenRequest(generatorParams, request)
     import ops._
@@ -49,6 +51,7 @@ object Service {
       serverPowerApi,
       usePlayActions,
       scala3Sources,
+      enableHttpTranscoding,
       serviceDescriptor.getOptions,
       serviceDescriptor.comment)
   }

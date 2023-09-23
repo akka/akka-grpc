@@ -144,8 +144,6 @@ object @{serviceName}Handler {
           case _ => false
         }
 
-      val httpHandler = akka.grpc.HttpApi.serve(@{service.name}.descriptor, handle _)
-
       val grpcHandler: PartialFunction[model.HttpRequest, scala.concurrent.Future[model.HttpResponse]] = {
         case request if isThisService(request.uri.path) =>
           request.uri.path.tail.tail match {
@@ -155,7 +153,13 @@ object @{serviceName}Handler {
               scala.concurrent.Future.failed(new akka.grpc.GrpcServiceException(io.grpc.Status.INVALID_ARGUMENT.withDescription(s"Invalid gRPC request path [${request.uri.path}]")))
           }
       }
+
+@if(service.enableHttpTranscoding) {
+      val httpHandler = akka.grpc.HttpApi.serve(@{service.name}.descriptor, handle _)
       httpHandler orElse grpcHandler
+} else {
+      grpcHandler
+}
     }
   }
 }

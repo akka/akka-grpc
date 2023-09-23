@@ -52,6 +52,8 @@ abstract class ScalaCodeGenerator extends CodeGenerator {
     val serverPowerApi = params.contains("server_power_apis") && !params.contains("server_power_apis=false")
     val usePlayActions = params.contains("use_play_actions") && !params.contains("use_play_actions=false")
     val scala3Sources = params.contains("scala3_sources")
+    val enableHttpTranscoding =
+      params.contains("enable_http_transcoding") && !params.contains("enable_http_transcoding=false")
 
     val patterns = ServiceFilter.parsePatterns(request.getParameter)
     val filter =
@@ -69,7 +71,8 @@ abstract class ScalaCodeGenerator extends CodeGenerator {
         serviceDesc,
         serverPowerApi,
         usePlayActions,
-        scala3Sources)).toSeq.filter(s => filter(s))
+        scala3Sources,
+        enableHttpTranscoding)).toSeq.filter(s => filter(s))
 
     for {
       service <- services
