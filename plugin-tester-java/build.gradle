@@ -16,6 +16,7 @@ plugins {
   id 'scala'
   id 'com.lightbend.akka.grpc.gradle' version "${akkaGrpcVersion}"
 }
+
 akkaGrpc {
   generateClient = true
   generateServer = true
@@ -31,6 +32,7 @@ repositories {
 
 def scalaBinaryVersion = (System.getenv("TRAVIS_SCALA_VERSION") ?: "2.13").tokenize('.').take(2).join('.')
 def akkaVersion = "2.11.0"
+def akkaHttpVersion = "10.8.0"
 
 tasks.named("processResources") {
  duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -38,6 +40,7 @@ tasks.named("processResources") {
 
 dependencies {
   testImplementation "com.typesafe.akka:akka-stream-testkit_${scalaBinaryVersion}:${akkaVersion}"
+  testImplementation "com.typesafe.akka:akka-http-spray-json_${scalaBinaryVersion}:${akkaHttpVersion}"
   implementation "com.typesafe.akka:akka-pki_${scalaBinaryVersion}:${akkaVersion}"
   testImplementation "org.scalatest:scalatest_${scalaBinaryVersion}:3.2.12"
   testImplementation "org.scalatestplus:junit-4-12_${scalaBinaryVersion}:3.2.2.0"
