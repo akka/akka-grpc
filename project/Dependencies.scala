@@ -114,6 +114,7 @@ object Dependencies {
     Protobuf.protobufJava, // or else scalapb pulls older version in transitively
     Compile.grpcProtobuf,
     Compile.guava,
+    GrpcApi.googleApiProtos,
     Test.scalaTest)
 
   val runtime = Seq(
@@ -121,9 +122,10 @@ object Dependencies {
     dependencyOverrides += Compile.guava,
     l ++= Seq(
       Compile.scalapbRuntime,
+      Compile.scalapbRuntime % "protobuf",
       Protobuf.protobufJava, // or else scalapb pulls older version in transitively
       Protobuf.protobufJavaUtil,
-      Protobuf.googleCommonProtos,
+      GrpcApi.googleApiProtos.intransitive(),
       Compile.grpcProtobuf,
       Compile.grpcCore,
       Compile.grpcStub % "provided", // comes from the generators
