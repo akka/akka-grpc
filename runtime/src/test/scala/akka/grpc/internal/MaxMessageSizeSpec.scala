@@ -39,6 +39,7 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
     sub.request(1)
     sub.expectNoMessage(300.millis)
     complete.success(None)
+    // no element before the error, even though a valid frame may follow the bad header
     expectResourceExhausted(sub.expectError())
   }
 
@@ -72,9 +73,21 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
       expectFailureOnlyAtCompletion(List(header ++ ByteString(new Array[Byte](50)), ByteString(new Array[Byte](2000))))
     }
 
-    "fail on a negative declared length, after discarding the rest of the stream" in {
-      val header = ByteString(0, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte)
-      expectFailureOnlyAtCompletion(List(header, ByteString(1, 2, 3)))
+    // 0x80000000 and 0xFFFFFFFF read as negative Ints
+    for ((name, lengthBytes) <- Seq(
+        "0x80000000" -> Array(0x80, 0, 0, 0),
+        "0xFFFFFFFF" -> Array(0xff, 0xff, 0xff, 0xff))) {
+      val header = ByteString(0) ++ ByteString(lengthBytes.map(_.toByte))
+
+      s"fail on a negative declared length $name, emitting no frame even when a valid frame follows" in {
+        val body = ByteString(1, 2, 3, 4, 5, 6, 7, 8)
+        expectFailureOnlyAtCompletion(List(header ++ body, frameBytes(Identity, ByteString("ok"))))
+      }
+
+      s"reject a negative declared length $name in the strict decoder" in {
+        val e = intercept[GrpcServiceException](reader.decodeSingleFrame(header ++ ByteString(1, 2, 3, 4, 5, 6, 7, 8)))
+        expectResourceExhausted(e)
+      }
     }
 
     "fail when a gzip frame inflates beyond the limit" in {
