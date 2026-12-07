@@ -223,7 +223,12 @@ object AkkaHttpClientUtils {
             s"${scheme}://${settings.overrideAuthority.getOrElse(settings.serviceName)}/" + descriptor.getFullMethodName),
           GrpcEntityHelpers.metadataHeaders(headers.entries),
           source)
-        responseToSource(httpRequest.uri, singleRequest(httpRequest), deserializer, streamingResponse)
+        responseToSource(
+          httpRequest.uri,
+          singleRequest(httpRequest),
+          deserializer,
+          streamingResponse,
+          settings.maxInboundMessageSize)
       }
     }
   }
@@ -236,7 +241,8 @@ object AkkaHttpClientUtils {
       requestUri: Uri,
       response: Future[HttpResponse],
       deserializer: ProtobufSerializer[O],
-      streamingResponse: Boolean)(
+      streamingResponse: Boolean,
+      maxMessageSize: Int = GrpcProtocol.DefaultMaxMessageSize)(
       implicit ec: ExecutionContext,
       mat: Materializer): Source[O, Future[GrpcResponseMetadata]] = {
     Source.lazyFutureSource[O, Future[GrpcResponseMetadata]](() => {
@@ -249,7 +255,7 @@ object AkkaHttpClientUtils {
           } else {
             Codecs.detect(response) match {
               case Success(codec) =>
-                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newReader(codec)
+                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newReader(codec, maxMessageSize)
                 val trailerPromise = Promise[immutable.Seq[HttpHeader]]()
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =

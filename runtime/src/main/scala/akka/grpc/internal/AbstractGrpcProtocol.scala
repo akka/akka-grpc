@@ -4,7 +4,7 @@
 
 package akka.grpc.internal
 import akka.NotUsed
-import akka.grpc.GrpcProtocol
+import akka.grpc.{ GrpcProtocol, GrpcServiceException }
 import akka.grpc.GrpcProtocol.{ Frame, GrpcProtocolReader, GrpcProtocolWriter }
 import akka.http.javadsl.{ model => jmodel }
 import akka.http.scaladsl.model.HttpEntity.ChunkStreamPart
@@ -18,6 +18,7 @@ import akka.util.{ ByteString, ByteStringBuilder }
 import io.grpc.StatusException
 
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable
 
 abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
@@ -29,7 +30,7 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
     Set(contentType.mediaType, MediaType.applicationBinary(subType, MediaType.Compressible))
 
   private lazy val knownWriters = Codecs.supportedCodecs.map(c => c -> writer(c)).toMap.withDefault(writer)
-  private lazy val knownReaders = Codecs.supportedCodecs.map(c => c -> reader(c)).toMap.withDefault(reader)
+  private val knownReaders = new ConcurrentHashMap[(Codec, Int), GrpcProtocolReader]()
 
   /**
    * Obtains a writer for this protocol:
@@ -42,11 +43,14 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
    *
    * @param codec the codec to use for compressed frames.
    */
-  override def newReader(codec: Codec): GrpcProtocolReader = knownReaders(codec)
+  override def newReader(codec: Codec): GrpcProtocolReader = newReader(codec, GrpcProtocol.DefaultMaxMessageSize)
+
+  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    knownReaders.computeIfAbsent((codec, maxMessageSize), _ => reader(codec, maxMessageSize))
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 
-  protected def reader(codec: Codec): GrpcProtocolReader
+  protected def reader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader
 
 }
 object AbstractGrpcProtocol {
@@ -110,6 +114,7 @@ object AbstractGrpcProtocol {
   def reader(
       codec: Codec,
       decodeFrame: (Int, ByteString) => Frame,
+      maxMessageSize: Int,
       preDecodeStrict: ByteString => ByteString = null,
       preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null): GrpcProtocolReader = {
     val strictAdapter: ByteString => ByteString = if (preDecodeStrict eq null) identity else preDecodeStrict
@@ -122,16 +127,21 @@ object AbstractGrpcProtocol {
       val reader = new ByteReader(strictAdapter(bs))
       val frameType = reader.readByte()
       val length = reader.readIntBE()
+      if (length < 0 || length > maxMessageSize) throw Codec.messageTooLarge(maxMessageSize)
       val data = reader.take(length)
       if (reader.hasRemaining) throw new IllegalStateException("Unexpected data")
-      if ((frameType & 0x80) == 0) codec.uncompress((frameType & 1) == 1, data)
+      if ((frameType & 0x80) == 0) codec.uncompress((frameType & 1) == 1, data, maxMessageSize)
       else throw new IllegalStateException("Cannot read unknown frame")
     } catch { case ByteStringParser.NeedMoreData => throw new MissingParameterException }
 
-    GrpcProtocolReader(codec, decoder, adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame))))
+    GrpcProtocolReader(
+      codec,
+      decoder,
+      adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize))))
   }
 
-  class GrpcFramingDecoderStage(codec: Codec, deframe: (Int, ByteString) => Frame) extends ByteStringParser[Frame] {
+  class GrpcFramingDecoderStage(codec: Codec, deframe: (Int, ByteString) => Frame, maxMessageSize: Int)
+      extends ByteStringParser[Frame] {
     override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
       new ParsingLogic {
         startWith(ReadFrameHeader)
@@ -144,7 +154,10 @@ object AbstractGrpcProtocol {
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
-            if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
+            if (length < 0 || length > maxMessageSize) {
+              failStage(Codec.messageTooLarge(maxMessageSize))
+              ParseResult(None, Failed)
+            } else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
             else ParseResult(None, ReadFrame(frameType, length), acceptUpstreamFinish = false)
           }
         }
@@ -154,10 +167,10 @@ object AbstractGrpcProtocol {
 
           override def parse(reader: ByteReader): ParseResult[Frame] =
             try ParseResult(
-              Some(deframe(frameType, codec.uncompress(compression, reader.take(length)))),
+              Some(deframe(frameType, codec.uncompress(compression, reader.take(length), maxMessageSize))),
               ReadFrameHeader)
             catch {
-              case s: StatusException =>
+              case s @ (_: StatusException | _: GrpcServiceException) =>
                 failStage(s) // handle explicitly to avoid noisy log
                 ParseResult(None, Failed)
             }

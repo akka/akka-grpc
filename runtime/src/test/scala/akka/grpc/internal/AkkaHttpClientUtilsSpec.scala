@@ -54,6 +54,21 @@ class AkkaHttpClientUtilsSpec
       read.future.futureValue shouldBe Done
     }
 
+    "fail a response larger than the max message size with RESOURCE_EXHAUSTED" in {
+      val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+      val frame = AbstractGrpcProtocol.encodeFrameData(ByteString(new Array[Byte](200)), false, false)
+      val response = Future.successful(
+        HttpResponse(OK, entity = HttpEntity.Chunked.fromData(GrpcProtocolNative.contentType, Source.single(frame))))
+      val deserializer = new akka.grpc.ProtobufSerializer[ByteString] {
+        override def serialize(t: ByteString): ByteString = t
+        override def deserialize(bytes: ByteString): ByteString = bytes
+      }
+
+      val failure =
+        AkkaHttpClientUtils.responseToSource(requestUri, response, deserializer, false, 100).run().failed.futureValue
+      failure.asInstanceOf[io.grpc.StatusRuntimeException].getStatus.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+    }
+
     "map a strict 404 response to a failed stream" in {
       val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
       val response =

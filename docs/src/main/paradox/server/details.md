@@ -21,6 +21,12 @@ Scala
 Java
 :  @@snip [GreeterServicePowerApiImpl.java](/plugin-tester-java/src/main/java/example/myapp/helloworld/GreeterServicePowerApiImpl.java) { #full-service-impl }
 
+## Maximum message size
+
+The Akka HTTP based server rejects inbound messages larger than `akka.grpc.server.max-inbound-message-size`
+(default 16 MiB, measured after decompression). The call fails with status `RESOURCE_EXHAUSTED`.
+Akka HTTP does not limit HTTP/2 request entities, so this limit bounds the memory used per message.
+
 ## Status codes
 
 To signal an error, you can fail the @scala[`Future`]@java[`CompletionStage`] or `Source` you are returning with a @apidoc[GrpcServiceException] containing the status code you want to return.

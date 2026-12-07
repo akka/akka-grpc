@@ -154,6 +154,7 @@ object NettyClientUtils {
     builder = settings.loadBalancingPolicy.map(builder.defaultLoadBalancingPolicy(_)).getOrElse(builder)
     builder = settings.overrideAuthority.map(builder.overrideAuthority(_)).getOrElse(builder)
     builder = settings.userAgent.map(builder.userAgent(_)).getOrElse(builder)
+    builder = builder.maxInboundMessageSize(settings.maxInboundMessageSize)
     builder = settings.channelBuilderOverrides(builder)
 
     val connectionAttempts = settings.loadBalancingPolicy match {

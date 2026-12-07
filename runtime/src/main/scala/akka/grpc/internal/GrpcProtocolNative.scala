@@ -32,12 +32,10 @@ object GrpcProtocolNative extends AbstractGrpcProtocol("grpc") {
   override protected def writer(codec: Codec) =
     AbstractGrpcProtocol.writer(this, codec, encodeFrame(codec, _), encodeDataToResponse(codec))
 
-  override protected def reader(codec: Codec): GrpcProtocolReader =
-    AbstractGrpcProtocol.reader(codec, decodeFrame)
+  override protected def reader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize)
 
   override def newWriter(codec: Codec): GrpcProtocolWriter = writer(codec)
-
-  override def newReader(codec: Codec): GrpcProtocolReader = reader(codec)
 
   @inline
   private def decodeFrame(frameType: Int, data: ByteString) = DataFrame(data)

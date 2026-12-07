@@ -45,7 +45,7 @@ object GrpcMarshalling {
       req: HttpRequest,
       f: (GrpcProtocolReader, GrpcProtocolWriter) => CompletionStage[T],
       mat: Materializer): Optional[CompletionStage[T]] =
-    GrpcProtocol.negotiate(req) match {
+    GrpcProtocol.negotiate(req, GrpcServerSettings(mat.system).maxInboundMessageSize) match {
       case Some((Success(reader), writer)) => Optional.of(f(reader, writer))
       case Some((Failure(ex), _)) =>
         req.discardEntityBytes(mat)
