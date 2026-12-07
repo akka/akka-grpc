@@ -37,7 +37,12 @@ import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
 
   def encodeBinaryHeader(bytes: ByteString): String = bytes.encodeBase64.utf8String
 
-  def decodeBinaryHeader(value: String): ByteString = ByteString(value).decodeBase64
+  /** Accepts padded and unpadded values, as required by the gRPC HTTP/2 spec. */
+  def decodeBinaryHeader(value: String): ByteString = DecodeBase64.decodeLenient(ByteString(value))
+
+  def tryDecodeBinaryHeader(value: String): Option[ByteString] =
+    try Some(decodeBinaryHeader(value))
+    catch { case _: IllegalArgumentException => None }
 
   def toMap(list: List[(String, MetadataEntry)]): Map[String, List[MetadataEntry]] = {
     // This method is complicated by the changes to mapValues in scala 2.13.
@@ -185,9 +190,8 @@ class HeaderMetadataImpl(headers: immutable.Seq[HttpHeader] = immutable.Seq.empt
   override def getBinary(key: String): Option[ByteString] = {
     val lcKey = key.toLowerCase(Locale.ROOT)
     headers.reverseIterator.collectFirst {
-      case header if header.is(lcKey) =>
-        MetadataImpl.decodeBinaryHeader(header.value)
-    }
+      case header if header.is(lcKey) => MetadataImpl.tryDecodeBinaryHeader(header.value)
+    }.flatten
   }
 
   override def asMap: Map[String, List[MetadataEntry]] =
@@ -205,8 +209,8 @@ class HeaderMetadataImpl(headers: immutable.Seq[HttpHeader] = immutable.Seq.empt
     val key = header.lowercaseName()
     val entry =
       if (key.endsWith(MetadataImpl.BINARY_SUFFIX)) {
-        val bytes = MetadataImpl.decodeBinaryHeader(header.value)
-        BytesEntry(bytes)
+        // keep a malformed value visible as text, so listing or logging metadata does not throw
+        MetadataImpl.tryDecodeBinaryHeader(header.value).fold[MetadataEntry](StringEntry(header.value))(BytesEntry(_))
       } else {
         val text = header.value
         StringEntry(text)

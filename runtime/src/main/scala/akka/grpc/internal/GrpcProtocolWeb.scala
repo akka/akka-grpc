@@ -100,7 +100,7 @@ object GrpcProtocolWebText extends GrpcProtocolWebBase("grpc-web-text") {
 
   override final def postEncode(framed: ByteString): ByteString = framed.encodeBase64
 
-  override final def preDecodeStrict(frame: ByteString): ByteString = frame.decodeBase64
+  override final def preDecodeStrict(frame: ByteString): ByteString = DecodeBase64.decodeLenient(frame)
 
   override final def preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = DecodeBase64()
 }

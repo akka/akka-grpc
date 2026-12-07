@@ -94,6 +94,25 @@ class MetadataImplSpec extends AnyWordSpec with Matchers with ScalaFutures {
     }
   }
 
+  "HeaderMetadataImpl with non-canonical binary values" should {
+    val bytes = ByteString.fromInts(10, 20, 30, 40) // base64: ChQeKA==
+
+    "accept unpadded and partially padded values" in {
+      for (value <- Seq("ChQeKA==", "ChQeKA", "ChQeKA=")) {
+        new HeaderMetadataImpl(List(RawHeader("key-bin", value))).getBinary("key-bin") shouldBe Some(bytes)
+      }
+    }
+
+    "not throw for a malformed value" in {
+      val m = new HeaderMetadataImpl(List(RawHeader("ok-bin", "ChQeKA=="), RawHeader("bad-bin", "!!!!")))
+      m.getBinary("bad-bin") shouldBe None
+      m.getBinary("ok-bin") shouldBe Some(bytes)
+      m.asList.map(_._1) shouldBe List("ok-bin", "bad-bin")
+      m.asMap.keySet shouldBe Set("ok-bin", "bad-bin")
+      m.toString should include("bad-bin")
+    }
+  }
+
   def testMetadata(m: Metadata): Unit = {
     "return expected text values" in {
       TEXT_ENTRIES.foreach {

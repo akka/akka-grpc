@@ -17,6 +17,27 @@ import akka.util.ByteString
 @InternalApi private[akka] object DecodeBase64 {
   def apply(): Flow[ByteString, ByteString, NotUsed] =
     Flow[ByteString].via(new DecodeBase64)
+
+  /**
+   * Accepts padded and unpadded input. Each run of '=' ends a segment that is decoded on its own,
+   * so concatenated padded segments are accepted.
+   */
+  def decodeLenient(bytes: ByteString): ByteString = {
+    val padding = '='.toByte
+    val result = ByteString.newBuilder
+    var rest = bytes
+    while (rest.nonEmpty) {
+      val pad = rest.indexOf(padding)
+      if (pad < 0) {
+        result ++= rest.decodeBase64
+        rest = ByteString.empty
+      } else {
+        result ++= rest.take(pad).decodeBase64
+        rest = rest.drop(pad).dropWhile(_ == padding)
+      }
+    }
+    result.result()
+  }
 }
 
 /**
@@ -42,7 +63,7 @@ import akka.util.ByteString
 
         if (decodeLength > 0) {
           val (decodeBytes, remaining) = buffer.splitAt(decodeLength)
-          push(out, decodeBytes.decodeBase64)
+          push(out, DecodeBase64.decodeLenient(decodeBytes))
           buffer = remaining
         } else {
           pull(in)
@@ -52,7 +73,7 @@ import akka.util.ByteString
       override def onUpstreamFinish(): Unit = {
         if (buffer.nonEmpty) {
           if (isAvailable(out)) {
-            push(out, buffer.decodeBase64)
+            push(out, DecodeBase64.decodeLenient(buffer))
             buffer = ByteString.empty
           }
         } else {
@@ -63,7 +84,7 @@ import akka.util.ByteString
       override def onPull(): Unit = {
         if (isClosed(in)) {
           if (buffer.nonEmpty) {
-            push(out, buffer.decodeBase64)
+            push(out, DecodeBase64.decodeLenient(buffer))
             buffer = ByteString.empty
           } else {
             completeStage()

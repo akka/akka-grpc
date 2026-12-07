@@ -54,6 +54,34 @@ class DecodeBase64Spec extends TestKit(ActorSystem("DecodeBase64Spec")) with Any
     }
   }
 
+  "DecodeBase64 with individually padded segments" should {
+    val segments = List(ByteString("a"), ByteString("ab"), ByteString("abc"), ByteString("abcd"))
+
+    "decode segments delivered in a single chunk" in {
+      Source
+        .single(segments.map(_.encodeBase64).reduce(_ ++ _))
+        .via(DecodeBase64())
+        .fold(ByteString.empty)(_.concat(_))
+        .runWith(TestSink[ByteString]())
+        .request(1)
+        .expectNext(segments.reduce(_ ++ _))
+        .expectComplete()
+    }
+
+    "decode segments delivered in small chunks" in {
+      val encoded = segments.map(_.encodeBase64).reduce(_ ++ _)
+      for (i <- Range(1, 12)) {
+        Source(encoded.grouped(i).toList)
+          .via(DecodeBase64())
+          .fold(ByteString.empty)(_.concat(_))
+          .runWith(TestSink[ByteString]())
+          .request(1)
+          .expectNext(segments.reduce(_ ++ _))
+          .expectComplete()
+      }
+    }
+  }
+
   override protected def afterAll(): Unit = {
     TestKit.shutdownActorSystem(system)
   }
