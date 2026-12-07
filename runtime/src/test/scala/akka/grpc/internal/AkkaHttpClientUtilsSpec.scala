@@ -58,7 +58,12 @@ class AkkaHttpClientUtilsSpec
       val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
       val frame = AbstractGrpcProtocol.encodeFrameData(ByteString(new Array[Byte](200)), false, false)
       val response = Future.successful(
-        HttpResponse(OK, entity = HttpEntity.Chunked.fromData(GrpcProtocolNative.contentType, Source.single(frame))))
+        HttpResponse(
+          OK,
+          entity = HttpEntity.Chunked(
+            GrpcProtocolNative.contentType,
+            Source(
+              List(HttpEntity.Chunk(frame), HttpEntity.LastChunk(trailer = List(RawHeader("grpc-status", "0"))))))))
       val deserializer = new akka.grpc.ProtobufSerializer[ByteString] {
         override def serialize(t: ByteString): ByteString = t
         override def deserialize(bytes: ByteString): ByteString = bytes

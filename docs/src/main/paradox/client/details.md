@@ -61,9 +61,15 @@ The Akka HTTP backed client always connects eagerly.
 
 ## Maximum message size
 
-Inbound messages larger than `max-inbound-message-size` (default 16 MiB, measured after decompression) fail the call with
-status `RESOURCE_EXHAUSTED`. Set it in the client configuration or with @apidoc[GrpcClientSettings] `withMaxInboundMessageSize`.
-It applies to both the Netty and the Akka HTTP backend.
+Inbound messages larger than `max-inbound-message-size` (default 16 MiB) fail the call. Set it in the client
+configuration or with @apidoc[GrpcClientSettings] `withMaxInboundMessageSize`. It applies to both the Netty and the
+Akka HTTP backend, to the compressed size and to the size after decompression.
+
+The Akka HTTP backend fails the call with status `RESOURCE_EXHAUSTED`. The Netty backend does the same, except that
+it reports `CANCELLED` when a compressed message is over the limit after decompression.
+
+Earlier versions had no limit with the Akka HTTP backend and a limit of 4 MiB with the Netty backend. A limit
+set through `channelBuilderOverrides` takes precedence over this setting.
 
 ## Load balancing
 

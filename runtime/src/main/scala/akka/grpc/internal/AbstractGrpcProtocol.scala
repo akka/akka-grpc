@@ -156,10 +156,9 @@ object AbstractGrpcProtocol {
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
-            if (length < 0 || length > maxMessageSize) {
-              failStage(Codec.messageTooLarge(maxMessageSize))
-              ParseResult(None, Failed)
-            } else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
+            if (length < 0 || length > maxMessageSize)
+              ParseResult(None, Discard(Codec.messageTooLarge(maxMessageSize)), acceptUpstreamFinish = false)
+            else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
             else ParseResult(None, ReadFrame(frameType, length), acceptUpstreamFinish = false)
           }
         }
@@ -176,6 +175,17 @@ object AbstractGrpcProtocol {
                 failStage(s) // handle explicitly to avoid noisy log
                 ParseResult(None, Failed)
             }
+        }
+
+        // Reads the rest of the stream without buffering it and fails at the end. Cancelling upstream
+        // instead would make Akka HTTP reset the HTTP/2 stream, hiding the status from the caller.
+        sealed case class Discard(error: GrpcServiceException) extends Step {
+          override def canWorkWithPartialData: Boolean = true
+          override def parse(reader: ByteReader): ParseResult[Frame] = {
+            reader.takeAll()
+            throw ByteStringParser.NeedMoreData
+          }
+          override def onTruncation(): Unit = failStage(error)
         }
 
         case object Failed extends Step {

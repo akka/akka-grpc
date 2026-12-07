@@ -54,6 +54,14 @@ class MaxMessageSizeIntegrationSpec extends AnyWordSpec with Matchers with Befor
         statusCode(failure) shouldBe Status.Code.RESOURCE_EXHAUSTED
       }
 
+      "get RESOURCE_EXHAUSTED, not a stream reset, when the oversized request is still arriving" in {
+        for (size <- Seq(1024 * 1024, 8 * 1024 * 1024)) {
+          val failure = client(backend).sayHello(HelloRequest("a" * size)).failed.futureValue
+          statusCode(failure) shouldBe Status.Code.RESOURCE_EXHAUSTED
+        }
+        client(backend).sayHello(HelloRequest("a" * 100)).futureValue.message should have size 104
+      }
+
       "fail with RESOURCE_EXHAUSTED when the response exceeds its own limit" in {
         val c = client(backend, _.withMaxInboundMessageSize(100))
         c.sayHello(HelloRequest("a" * 10)).futureValue.message should have size 14

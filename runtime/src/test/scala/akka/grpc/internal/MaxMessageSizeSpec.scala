@@ -6,7 +6,7 @@ package akka.grpc.internal
 
 import akka.actor.ActorSystem
 import akka.grpc.GrpcProtocol.{ DataFrame, Frame }
-import akka.stream.scaladsl.Source
+import akka.stream.scaladsl.{ Keep, Source }
 import akka.stream.testkit.scaladsl.TestSink
 import akka.testkit.TestKit
 import akka.util.ByteString
@@ -14,6 +14,8 @@ import akka.grpc.GrpcServiceException
 import io.grpc.Status
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
+
+import scala.concurrent.duration._
 
 class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with AnyWordSpecLike with Matchers {
 
@@ -25,6 +27,19 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
   private def expectResourceExhausted(t: Throwable): Unit = t match {
     case s: GrpcServiceException => s.status.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
     case other                   => fail(s"unexpected $other")
+  }
+
+  // the decoder must keep reading, since cancelling upstream makes Akka HTTP reset the stream
+  private def expectFailureOnlyAtCompletion(chunks: List[ByteString]): Unit = {
+    val (complete, sub) = Source(chunks)
+      .concatMat(Source.maybe[ByteString])(Keep.right)
+      .via(GrpcProtocolNative.newReader(Identity, limit).frameDecoder)
+      .toMat(TestSink[Frame]())(Keep.both)
+      .run()
+    sub.request(1)
+    sub.expectNoMessage(300.millis)
+    complete.success(None)
+    expectResourceExhausted(sub.expectError())
   }
 
   "A gRPC reader with a max message size" should {
@@ -52,17 +67,14 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
         .expectComplete()
     }
 
-    "fail on a declared length over the limit without waiting for the body" in {
-      // only the header is sent, the stream never completes
+    "discard the body of an oversized frame, then fail when the stream completes" in {
       val header = ByteString(0, 0, 0, 0x10, 0) // declares 4096 bytes
-      val probe = Source(List(header)).concat(Source.maybe).via(reader.frameDecoder).runWith(TestSink[Frame]())
-      expectResourceExhausted(probe.request(1).expectError())
+      expectFailureOnlyAtCompletion(List(header ++ ByteString(new Array[Byte](50)), ByteString(new Array[Byte](2000))))
     }
 
-    "fail on a negative declared length" in {
+    "fail on a negative declared length, after discarding the rest of the stream" in {
       val header = ByteString(0, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte)
-      val probe = Source.single(header).via(reader.frameDecoder).runWith(TestSink[Frame]())
-      expectResourceExhausted(probe.request(1).expectError())
+      expectFailureOnlyAtCompletion(List(header, ByteString(1, 2, 3)))
     }
 
     "fail when a gzip frame inflates beyond the limit" in {
@@ -72,6 +84,30 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
       bytes.size should be < limit
       val probe = Source.single(bytes).via(gzReader.frameDecoder).runWith(TestSink[Frame]())
       expectResourceExhausted(probe.request(1).expectError())
+    }
+
+    "stop inflating at the limit, without reading the whole gzip stream" in {
+      val gzReader = GrpcProtocolNative.newReader(Gzip, limit)
+      // truncated, so inflating all of it would fail with EOFException, not RESOURCE_EXHAUSTED
+      val truncatedBomb = Gzip.compress(ByteString(new Array[Byte](50 * 1024 * 1024))).take(700)
+      val bytes = AbstractGrpcProtocol.encodeFrameData(truncatedBomb, true, isTrailer = false)
+      val probe = Source.single(bytes).via(gzReader.frameDecoder).runWith(TestSink[Frame]())
+      expectResourceExhausted(probe.request(1).expectError())
+    }
+
+    "count all members of a multi-member gzip stream against the limit" in {
+      val gzReader = GrpcProtocolNative.newReader(Gzip, limit)
+      val twoMembers =
+        Gzip.compress(ByteString(new Array[Byte](60))) ++ Gzip.compress(ByteString(new Array[Byte](60))) // 120 > 100
+      val bytes = AbstractGrpcProtocol.encodeFrameData(twoMembers, true, isTrailer = false)
+      val probe = Source.single(bytes).via(gzReader.frameDecoder).runWith(TestSink[Frame]())
+      expectResourceExhausted(probe.request(1).expectError())
+    }
+
+    "discard an oversized frame arriving one byte per chunk, along with a valid frame after it" in {
+      val header = ByteString(0, 0, 0, 0x10, 0)
+      val rest = header ++ ByteString(new Array[Byte](3000)) ++ frameBytes(Identity, ByteString("ok"))
+      expectFailureOnlyAtCompletion(rest.map(b => ByteString(b)).toList)
     }
 
     "reject an oversized frame in the strict decoder" in {
