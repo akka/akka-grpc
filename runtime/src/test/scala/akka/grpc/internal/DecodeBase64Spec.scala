@@ -82,6 +82,33 @@ class DecodeBase64Spec extends TestKit(ActorSystem("DecodeBase64Spec")) with Any
     }
   }
 
+  "DecodeBase64.decodeLenient" should {
+    "accept padded, unpadded and partially padded input" in {
+      for (encoded <- Seq("YWJjZA==", "YWJjZA", "YWJjZA=")) {
+        assert(DecodeBase64.decodeLenient(ByteString(encoded)) == ByteString("abcd"))
+      }
+    }
+
+    "accept empty input" in {
+      assert(DecodeBase64.decodeLenient(ByteString.empty).isEmpty)
+    }
+
+    "reject characters outside the base64 alphabet" in {
+      assertThrows[IllegalArgumentException](DecodeBase64.decodeLenient(ByteString("YW!j")))
+    }
+
+    "be used by the strict grpc-web-text decoder" in {
+      val frame =
+        GrpcProtocolWebText.newWriter(Identity).encodeFrame(akka.grpc.GrpcProtocol.DataFrame(data)).data.decodeBase64
+      val reader = GrpcProtocolWebText.newReader(Identity)
+      // the frame header and the body as two individually padded segments
+      val (header, body) = frame.splitAt(5)
+      val twoSegments = header.encodeBase64 ++ body.encodeBase64
+      val decoded = reader.decodeSingleFrame(twoSegments)
+      assert(decoded == data)
+    }
+  }
+
   override protected def afterAll(): Unit = {
     TestKit.shutdownActorSystem(system)
   }
