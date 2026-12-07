@@ -15,7 +15,7 @@ import akka.stream.impl.io.ByteStringParser.{ ByteReader, ParseResult, ParseStep
 import akka.stream.scaladsl.Flow
 import akka.stream.stage.GraphStageLogic
 import akka.util.{ ByteString, ByteStringBuilder }
-import io.grpc.StatusException
+import io.grpc.{ Status, StatusException }
 
 import java.nio.ByteOrder
 import scala.collection.immutable
@@ -122,6 +122,8 @@ object AbstractGrpcProtocol {
       val reader = new ByteReader(strictAdapter(bs))
       val frameType = reader.readByte()
       val length = reader.readIntBE()
+      // Lengths above Int.MaxValue read as negative, and ByteReader.take would accept them
+      if (length < 0) throw Status.INTERNAL.withDescription("Frame length exceeds 2GB").asException()
       val data = reader.take(length)
       if (reader.hasRemaining) throw new IllegalStateException("Unexpected data")
       if ((frameType & 0x80) == 0) codec.uncompress((frameType & 1) == 1, data)
@@ -144,7 +146,10 @@ object AbstractGrpcProtocol {
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
-            if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
+            if (length < 0) {
+              failStage(Status.INTERNAL.withDescription("Frame length exceeds 2GB").asException()) // avoid noisy log
+              ParseResult(None, Failed)
+            } else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
             else ParseResult(None, ReadFrame(frameType, length), acceptUpstreamFinish = false)
           }
         }
