@@ -102,7 +102,7 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
     "stop inflating at the limit, without reading the whole gzip stream" in {
       val gzReader = GrpcProtocolNative.newReader(Gzip, limit)
       // truncated, so inflating all of it would fail with EOFException, not RESOURCE_EXHAUSTED
-      val truncatedBomb = Gzip.compress(ByteString(new Array[Byte](50 * 1024 * 1024))).take(700)
+      val truncatedBomb = Gzip.compress(ByteString(new Array[Byte](4 * 1024 * 1024))).take(700)
       val bytes = AbstractGrpcProtocol.encodeFrameData(truncatedBomb, true, isTrailer = false)
       val probe = Source.single(bytes).via(gzReader.frameDecoder).runWith(TestSink[Frame]())
       expectResourceExhausted(probe.request(1).expectError())
