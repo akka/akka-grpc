@@ -26,6 +26,9 @@ object GrpcMarshalling {
   /**
    * Does not touch the request entity when negotiation rejects the request, so the caller can pass the request on.
    * Otherwise the caller must discard the entity. `negotiated(req, f, mat)` does that.
+   *
+   * Uses the default maximum message size, not `akka.grpc.server.max-inbound-message-size`,
+   * because there is no actor system to read it from.
    */
   def negotiated[T](
       req: HttpRequest,

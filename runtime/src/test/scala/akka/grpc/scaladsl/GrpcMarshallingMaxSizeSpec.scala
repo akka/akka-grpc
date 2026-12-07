@@ -49,5 +49,21 @@ class GrpcMarshallingMaxSizeSpec
       val failure = read(101).failed.futureValue
       failure.asInstanceOf[StatusRuntimeException].getStatus.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
     }
+
+    "apply the configured server limit in unmarshal(req) and unmarshalStream(req)" in {
+      implicit val mat: Materializer = Materializer(system)
+      implicit val serializer: akka.grpc.ProtobufSerializer[ByteString] = new akka.grpc.ProtobufSerializer[ByteString] {
+        override def serialize(t: ByteString): ByteString = t
+        override def deserialize(bytes: ByteString): ByteString = bytes
+      }
+
+      GrpcMarshalling.unmarshal[ByteString](request(100)).futureValue should have size 100
+      val unaryFailure = GrpcMarshalling.unmarshal[ByteString](request(101)).failed.futureValue
+      unaryFailure.asInstanceOf[StatusRuntimeException].getStatus.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+
+      val stream = GrpcMarshalling.unmarshalStream[ByteString](request(101)).futureValue
+      val streamFailure = stream.runWith(akka.stream.scaladsl.Sink.seq).failed.futureValue
+      streamFailure.asInstanceOf[StatusRuntimeException].getStatus.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+    }
   }
 }

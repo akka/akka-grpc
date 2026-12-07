@@ -30,6 +30,11 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
   "A gRPC reader with a max message size" should {
     val reader = GrpcProtocolNative.newReader(Identity, limit)
 
+    "reject a non-positive max message size" in {
+      an[IllegalArgumentException] should be thrownBy GrpcProtocolNative.newReader(Identity, 0)
+      an[IllegalArgumentException] should be thrownBy GrpcProtocolNative.newReader(Identity, -1)
+    }
+
     "be cached per codec and size" in {
       (GrpcProtocolNative.newReader(Identity, limit) should be).theSameInstanceAs(reader)
       GrpcProtocolNative.newReader(Identity, limit + 1) should not be theSameInstanceAs(reader)

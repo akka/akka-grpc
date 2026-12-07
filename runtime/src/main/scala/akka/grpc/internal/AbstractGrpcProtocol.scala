@@ -45,8 +45,10 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
    */
   override def newReader(codec: Codec): GrpcProtocolReader = newReader(codec, GrpcProtocol.DefaultMaxMessageSize)
 
-  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader = {
+    require(maxMessageSize > 0, "maxMessageSize must be larger than 0")
     knownReaders.computeIfAbsent((codec, maxMessageSize), _ => reader(codec, maxMessageSize))
+  }
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 

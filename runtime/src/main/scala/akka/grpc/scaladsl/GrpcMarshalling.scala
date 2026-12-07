@@ -24,31 +24,45 @@ import akka.util.ByteString
 object GrpcMarshalling {
   // keeps the entity of a rejected request readable, a later route alternative may read it
   def unmarshal[T](req: HttpRequest)(implicit u: ProtobufSerializer[T], mat: Materializer): Future[T] = {
-    negotiated(
+    negotiatedWithLimit(
       req,
       (r, _) => {
         implicit val reader: GrpcProtocolReader = r
         unmarshal(req.entity)
-      }).getOrElse(throw new GrpcServiceException(Status.UNIMPLEMENTED))
+      },
+      serverMaxMessageSize(mat)).getOrElse(throw new GrpcServiceException(Status.UNIMPLEMENTED))
   }
 
   // keeps the entity of a rejected request readable, a later route alternative may read it
   def unmarshalStream[T](
       req: HttpRequest)(implicit u: ProtobufSerializer[T], mat: Materializer): Future[Source[T, NotUsed]] = {
-    negotiated(
+    negotiatedWithLimit(
       req,
       (r, _) => {
         implicit val reader: GrpcProtocolReader = r
         unmarshalStream(req.entity)
-      }).getOrElse(throw new GrpcServiceException(Status.UNIMPLEMENTED))
+      },
+      serverMaxMessageSize(mat)).getOrElse(throw new GrpcServiceException(Status.UNIMPLEMENTED))
   }
 
   /**
    * Does not touch the request entity when negotiation rejects the request, so the caller can pass the request on.
    * Otherwise the caller must discard the entity. `negotiated(req, f, mat)` does that.
+   *
+   * Uses the default maximum message size, not `akka.grpc.server.max-inbound-message-size`,
+   * because there is no actor system to read it from.
    */
   def negotiated[T](req: HttpRequest, f: (GrpcProtocolReader, GrpcProtocolWriter) => Future[T]): Option[Future[T]] =
-    GrpcProtocol.negotiate(req).map {
+    negotiatedWithLimit(req, f, GrpcProtocol.DefaultMaxMessageSize)
+
+  private def serverMaxMessageSize(mat: Materializer): Int =
+    GrpcServerSettings(mat.system).maxInboundMessageSize
+
+  private def negotiatedWithLimit[T](
+      req: HttpRequest,
+      f: (GrpcProtocolReader, GrpcProtocolWriter) => Future[T],
+      maxMessageSize: Int): Option[Future[T]] =
+    GrpcProtocol.negotiate(req, maxMessageSize).map {
       case (Success(reader), writer) => f(reader, writer)
       case (Failure(ex), _)          => Future.failed(ex)
     }
@@ -60,7 +74,7 @@ object GrpcMarshalling {
       req: HttpRequest,
       f: (GrpcProtocolReader, GrpcProtocolWriter) => Future[T],
       mat: Materializer): Option[Future[T]] =
-    GrpcProtocol.negotiate(req, GrpcServerSettings(mat.system).maxInboundMessageSize) match {
+    GrpcProtocol.negotiate(req, serverMaxMessageSize(mat)) match {
       case Some((Success(reader), writer)) => Some(f(reader, writer))
       case Some((Failure(ex), _)) =>
         req.discardEntityBytes(mat)
