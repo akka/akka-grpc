@@ -30,10 +30,10 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
   }
 
   // the decoder must keep reading, since cancelling upstream makes Akka HTTP reset the stream
-  private def expectFailureOnlyAtCompletion(chunks: List[ByteString]): Unit = {
+  private def expectFailureOnlyAtCompletion(chunks: List[ByteString], codec: Codec = Identity): Unit = {
     val (complete, sub) = Source(chunks)
       .concatMat(Source.maybe[ByteString])(Keep.right)
-      .via(GrpcProtocolNative.newReader(Identity, limit).frameDecoder)
+      .via(GrpcProtocolNative.newReader(codec, limit).frameDecoder)
       .toMat(TestSink[Frame]())(Keep.both)
       .run()
     sub.request(1)
@@ -106,6 +106,13 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
       val bytes = AbstractGrpcProtocol.encodeFrameData(truncatedBomb, true, isTrailer = false)
       val probe = Source.single(bytes).via(gzReader.frameDecoder).runWith(TestSink[Frame]())
       expectResourceExhausted(probe.request(1).expectError())
+    }
+
+    "discard the rest of the stream after a gzip frame that inflates beyond the limit" in {
+      val bomb =
+        AbstractGrpcProtocol.encodeFrameData(Gzip.compress(ByteString(new Array[Byte](limit * 10))), true, false)
+      val later = AbstractGrpcProtocol.encodeFrameData(Gzip.compress(ByteString("ok")), true, false)
+      expectFailureOnlyAtCompletion(List(bomb, later, ByteString(new Array[Byte](50))), Gzip)
     }
 
     "count all members of a multi-member gzip stream against the limit" in {

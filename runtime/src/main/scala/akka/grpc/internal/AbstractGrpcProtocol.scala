@@ -171,7 +171,8 @@ object AbstractGrpcProtocol {
               Some(deframe(frameType, codec.uncompress(compression, reader.take(length), maxMessageSize))),
               ReadFrameHeader)
             catch {
-              case s @ (_: StatusException | _: GrpcServiceException) =>
+              case e: GrpcServiceException => ParseResult(None, Discard(e), acceptUpstreamFinish = false)
+              case s: StatusException =>
                 failStage(s) // handle explicitly to avoid noisy log
                 ParseResult(None, Failed)
             }
