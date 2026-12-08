@@ -37,7 +37,8 @@ object GrpcProtocolNative extends AbstractGrpcProtocol("grpc") {
     reader(codec, GrpcProtocol.DefaultMaxMessageSize, drainRejected = true)
 
   override protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader =
-    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, null, null)
+    // only the compressed bit (0x01) is defined
+    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, null, null, reservedFlags = 0xfe)
 
   override def newWriter(codec: Codec): GrpcProtocolWriter = writer(codec)
 
