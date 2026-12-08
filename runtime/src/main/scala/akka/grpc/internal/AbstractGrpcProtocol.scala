@@ -69,10 +69,7 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 
-  protected def reader(codec: Codec): GrpcProtocolReader
-
-  // Concrete so that subclasses compiled against earlier versions keep linking, they ignore the limit
-  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader = reader(codec)
+  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader
 
 }
 object AbstractGrpcProtocol {
@@ -135,31 +132,14 @@ object AbstractGrpcProtocol {
       encodeDataToResponse,
       Flow[Frame].map(encodeFrame))
 
-  // Kept for binary compatibility
   def reader(
       codec: Codec,
       decodeFrame: (Int, ByteString) => Frame,
+      maxMessageSize: Int,
+      drainRejected: Boolean,
       preDecodeStrict: ByteString => ByteString = null,
-      preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null): GrpcProtocolReader =
-    reader(codec, decodeFrame, GrpcProtocol.DefaultMaxMessageSize, true, preDecodeStrict, preDecodeFlow)
-
-  def reader(
-      codec: Codec,
-      decodeFrame: (Int, ByteString) => Frame,
-      maxMessageSize: Int,
-      drainRejected: Boolean,
-      preDecodeStrict: ByteString => ByteString,
-      preDecodeFlow: Flow[ByteString, ByteString, NotUsed]): GrpcProtocolReader =
-    reader(codec, decodeFrame, maxMessageSize, drainRejected, preDecodeStrict, preDecodeFlow, 0)
-
-  def reader(
-      codec: Codec,
-      decodeFrame: (Int, ByteString) => Frame,
-      maxMessageSize: Int,
-      drainRejected: Boolean,
-      preDecodeStrict: ByteString => ByteString,
-      preDecodeFlow: Flow[ByteString, ByteString, NotUsed],
-      reservedFlags: Int): GrpcProtocolReader = {
+      preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null,
+      reservedFlags: Int = 0): GrpcProtocolReader = {
     val strictAdapter: ByteString => ByteString = if (preDecodeStrict eq null) identity else preDecodeStrict
     val adapter: Flow[ByteString, Frame, NotUsed] => Flow[ByteString, Frame, NotUsed] =
       if (preDecodeFlow eq null) identity
@@ -194,10 +174,6 @@ object AbstractGrpcProtocol {
       drainGracePeriod: FiniteDuration = AbstractGrpcProtocol.DrainGracePeriod,
       reservedFlags: Int = 0)
       extends ByteStringParser[Frame] {
-    // Kept for binary compatibility
-    def this(codec: Codec, deframe: (Int, ByteString) => Frame) =
-      this(codec, deframe, GrpcProtocol.DefaultMaxMessageSize, true)
-
     override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
       new ParsingLogic {
         startWith(ReadFrameHeader)

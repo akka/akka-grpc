@@ -62,10 +62,9 @@ trait GrpcProtocol {
    * INTERNAL API
    *
    * Constructs a protocol reader that fails the stream with RESOURCE_EXHAUSTED for messages larger than `maxMessageSize`.
-   * Implementations that do not override it ignore `maxMessageSize`.
    */
   @InternalStableApi
-  def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader = newReader(codec)
+  def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader
 }
 
 /**
