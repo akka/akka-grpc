@@ -116,6 +116,8 @@ class AkkaHttpClientUtilsSpec
         val failure = source.run().failed.futureValue
         failure shouldBe a[StatusRuntimeException]
         failure.asInstanceOf[StatusRuntimeException].getStatus.getCode should be(Status.Code.UNKNOWN)
+        failure.asInstanceOf[StatusRuntimeException].getStatus.getDescription should include(
+          s"Malformed grpc-status: $malformed")
       }
     }
 
