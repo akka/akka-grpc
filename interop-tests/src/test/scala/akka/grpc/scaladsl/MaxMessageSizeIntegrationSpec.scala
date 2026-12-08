@@ -6,9 +6,11 @@ package akka.grpc.scaladsl
 
 import scala.concurrent.duration._
 
+import akka.NotUsed
 import akka.actor.ActorSystem
 import akka.grpc.GrpcClientSettings
 import akka.http.scaladsl.Http
+import akka.stream.scaladsl.{ Sink, Source }
 import com.typesafe.config.ConfigFactory
 import example.myapp.helloworld.grpc.helloworld._
 import io.grpc.{ Status, StatusException, StatusRuntimeException }
@@ -60,6 +62,19 @@ class MaxMessageSizeIntegrationSpec extends AnyWordSpec with Matchers with Befor
           statusCode(failure) shouldBe Status.Code.RESOURCE_EXHAUSTED
         }
         client(backend).sayHello(HelloRequest("a" * 100)).futureValue.message should have size 104
+      }
+
+      "fail an open request stream at once when a message is over the limit" in {
+        val sent = new java.util.concurrent.atomic.AtomicInteger
+        val requests = Source(List(HelloRequest("ok"), HelloRequest("a" * 8192)))
+          .concat(Source.tick(0.millis, 50.millis, HelloRequest("tick")).map { r => sent.incrementAndGet(); r })
+          .mapMaterializedValue(_ => NotUsed)
+        val failure = client(backend).streamHellos(requests).runWith(Sink.seq).failed.futureValue
+        statusCode(failure) shouldBe Status.Code.RESOURCE_EXHAUSTED
+        // the Akka HTTP client stops sending once the call is over, Netty cancels the call
+        val atEnd = sent.get
+        Thread.sleep(500)
+        sent.get should be <= (atEnd + 1)
       }
 
       "fail with RESOURCE_EXHAUSTED when the response exceeds its own limit" in {

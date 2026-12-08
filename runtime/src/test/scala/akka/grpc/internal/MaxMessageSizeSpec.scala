@@ -7,7 +7,7 @@ package akka.grpc.internal
 import akka.actor.ActorSystem
 import akka.grpc.GrpcProtocol.{ DataFrame, Frame }
 import akka.stream.scaladsl.{ Keep, Source }
-import akka.stream.testkit.scaladsl.TestSink
+import akka.stream.testkit.scaladsl.{ TestSink, TestSource }
 import akka.testkit.TestKit
 import akka.util.ByteString
 import akka.grpc.GrpcServiceException
@@ -66,6 +66,22 @@ class MaxMessageSizeSpec extends TestKit(ActorSystem("MaxMessageSizeSpec")) with
       Thread.sleep(300)
       cancelled.set(consumed.get < chunks.size)
       cancelled.get shouldBe true
+    }
+
+    "stop discarding a rejected request after the grace period" in {
+      val decoder = new AbstractGrpcProtocol.GrpcFramingDecoderStage(
+        Identity,
+        (_, bytes) => DataFrame(bytes),
+        limit,
+        drainRejected = true,
+        drainGracePeriod = 300.millis)
+      val (pub, sub) = TestSource[ByteString]().via(decoder).toMat(TestSink[Frame]())(Keep.both).run()
+      sub.request(1)
+      pub.sendNext(ByteString(0, 0, 0, 0x10, 0))
+      expectResourceExhausted(sub.expectError())
+      pub.expectNoMessage(100.millis) // still draining, not cancelled
+      pub.sendNext(ByteString(1, 2, 3))
+      pub.expectCancellation()
     }
 
     "reject a non-positive max message size" in {

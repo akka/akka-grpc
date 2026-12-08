@@ -4,6 +4,7 @@
 
 package akka.grpc.internal
 import akka.NotUsed
+import akka.actor.Cancellable
 import akka.grpc.{ GrpcProtocol, GrpcServiceException }
 import akka.grpc.GrpcProtocol.{ Frame, GrpcProtocolReader, GrpcProtocolWriter }
 import akka.http.javadsl.{ model => jmodel }
@@ -20,6 +21,7 @@ import io.grpc.StatusException
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable
+import scala.concurrent.duration._
 
 abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
@@ -67,6 +69,8 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
 }
 object AbstractGrpcProtocol {
+  // How long a server reader keeps discarding a rejected request, so the status can be written first
+  private[grpc] val DrainGracePeriod: FiniteDuration = 5.seconds
 
   /** Field marker to signal the start of an uncompressed frame */
   private val notCompressed: ByteString = ByteString(0)
@@ -158,11 +162,17 @@ object AbstractGrpcProtocol {
       codec: Codec,
       deframe: (Int, ByteString) => Frame,
       maxMessageSize: Int,
-      drainRejected: Boolean)
+      drainRejected: Boolean,
+      drainGracePeriod: FiniteDuration = AbstractGrpcProtocol.DrainGracePeriod)
       extends ByteStringParser[Frame] {
     override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
       new ParsingLogic {
         startWith(ReadFrameHeader)
+
+        private var drainTimeout: Cancellable = Cancellable.alreadyCancelled
+        private val stopDraining = getAsyncCallback[Unit](_ => completeStage())
+
+        override def postStop(): Unit = drainTimeout.cancel()
 
         trait Step extends ParseStep[Frame]
 
@@ -195,10 +205,11 @@ object AbstractGrpcProtocol {
 
         // With drainRejected the error goes downstream at once, but upstream is not cancelled: cancelling
         // the request entity would make Akka HTTP reset the HTTP/2 stream and hide the status from the caller.
-        // The rest of the input is read and dropped, without buffering it.
+        // The rest of the input is read and dropped, without buffering it, until the drain grace period is over.
         private def reject(error: GrpcServiceException): ParseResult[Frame] =
           if (drainRejected) {
             fail(shape.out, error)
+            drainTimeout = materializer.scheduleOnce(drainGracePeriod, () => stopDraining.invoke(()))
             ParseResult(None, Discard)
           } else {
             failStage(error)

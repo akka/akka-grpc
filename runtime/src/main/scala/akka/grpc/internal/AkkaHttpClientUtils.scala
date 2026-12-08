@@ -26,6 +26,7 @@ import akka.stream.scaladsl.Keep
 import akka.stream.scaladsl.Sink
 import akka.stream.scaladsl.Source
 import akka.stream.FlowShape
+import akka.stream.KillSwitches
 import akka.stream.Materializer
 import akka.stream.OverflowStrategy
 import akka.util.ByteString
@@ -218,17 +219,22 @@ object AkkaHttpClientUtils {
         implicit val serializer: ProtobufSerializer[I] = serializerFromMethodDescriptor(descriptor)
         val deserializer: ProtobufSerializer[O] = deserializerFromMethodDescriptor(descriptor)
         val scheme = if (settings.useTls) "https" else "http"
+        // The request stream stops when the call ends, also when the server answered before it was complete
+        val requestSwitch = KillSwitches.shared("grpc-request")
         val httpRequest = GrpcRequestHelpers(
           Uri(
             s"${scheme}://${settings.overrideAuthority.getOrElse(settings.serviceName)}/" + descriptor.getFullMethodName),
           GrpcEntityHelpers.metadataHeaders(headers.entries),
-          source)
+          source.via(requestSwitch.flow))
         responseToSource(
           httpRequest.uri,
           singleRequest(httpRequest),
           deserializer,
           streamingResponse,
-          settings.maxInboundMessageSize)
+          settings.maxInboundMessageSize).watchTermination() { (metadata, done) =>
+          done.onComplete(_ => requestSwitch.shutdown())
+          metadata
+        }
       }
     }
   }
