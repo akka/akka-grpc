@@ -24,7 +24,7 @@ import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
  * INTERNAL API
  */
 // Note: empty value used by generated code, cannot be private
-@InternalApi object MetadataImpl {
+@InternalStableApi object MetadataImpl {
   val BINARY_SUFFIX: String = io.grpc.Metadata.BINARY_HEADER_SUFFIX
 
   val empty = new MetadataImpl(List.empty)
@@ -70,7 +70,7 @@ import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
  * INTERNAL API
  */
 // Note: type used by generated code, cannot be private
-@InternalApi final class MetadataImpl(val entries: List[(String, MetadataEntry)]) {
+@InternalStableApi final class MetadataImpl(val entries: List[(String, MetadataEntry)]) {
   def addEntry(key: String, value: String): MetadataImpl = {
     if (key.endsWith(MetadataImpl.BINARY_SUFFIX))
       throw new IllegalArgumentException(s"String header names must not end with '${MetadataImpl.BINARY_SUFFIX}'")

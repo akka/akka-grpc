@@ -4,6 +4,7 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import akka.grpc.GrpcProtocol
 import akka.grpc.GrpcProtocol._
 import akka.http.scaladsl.model.HttpEntity.{ Chunk, ChunkStreamPart, LastChunk }
@@ -28,6 +29,8 @@ import scala.collection.immutable
  *  - Data frames are encoded to a stream of [[Chunk]] as per the gRPC specification
  *  - Trailer frames are encoded to [[LastChunk]], to be rendered into the underlying HTTP/2 transport
  */
+// Methods called (newReader, newWriter) from outside akka-grpc.
+@InternalStableApi
 object GrpcProtocolNative extends AbstractGrpcProtocol("grpc") {
 
   override protected def writer(codec: Codec) =

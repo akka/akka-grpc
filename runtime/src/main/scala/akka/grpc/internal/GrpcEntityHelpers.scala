@@ -6,7 +6,7 @@ package akka.grpc.internal
 
 import akka.NotUsed
 import akka.actor.{ ActorSystem, ClassicActorSystemProvider }
-import akka.annotation.InternalApi
+import akka.annotation.InternalStableApi
 import akka.grpc.{ GrpcServiceException, ProtobufSerializer, Trailers }
 import akka.grpc.GrpcProtocol.{ DataFrame, Frame, GrpcProtocolWriter, TrailerFrame }
 import akka.grpc.scaladsl.{ headers, BytesEntry, Metadata, MetadataEntry, StringEntry }
@@ -17,7 +17,8 @@ import akka.stream.scaladsl.Source
 import io.grpc.Status
 
 /** INTERNAL API */
-@InternalApi
+// Methods called (trailer) from outside akka-grpc.
+@InternalStableApi
 object GrpcEntityHelpers {
   def apply[T](
       e: Source[T, NotUsed],

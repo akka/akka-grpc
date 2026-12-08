@@ -25,7 +25,8 @@ import scala.jdk.FutureConverters._
 /**
  * INTERNAL API
  */
-@InternalApi
+// Instantiated by generated code.
+@InternalStableApi
 final class ScalaUnaryRequestBuilder[I, O](
     descriptor: MethodDescriptor[I, O],
     channel: InternalChannel,
@@ -166,7 +167,8 @@ final class JavaUnaryRequestBuilder[I, O](
 /**
  * INTERNAL API
  */
-@InternalApi
+// Instantiated by generated code.
+@InternalStableApi
 final class ScalaClientStreamingRequestBuilder[I, O](
     descriptor: MethodDescriptor[I, O],
     channel: InternalChannel,
@@ -340,7 +342,8 @@ final class JavaClientStreamingRequestBuilder[I, O](
 /**
  * INTERNAL API
  */
-@InternalApi
+// Instantiated by generated code.
+@InternalStableApi
 final class ScalaServerStreamingRequestBuilder[I, O](
     descriptor: MethodDescriptor[I, O],
     channel: InternalChannel,
@@ -450,7 +453,8 @@ final class JavaServerStreamingRequestBuilder[I, O](
 /**
  * INTERNAL API
  */
-@InternalApi
+// Instantiated by generated code.
+@InternalStableApi
 final class ScalaBidirectionalStreamingRequestBuilder[I, O](
     descriptor: MethodDescriptor[I, O],
     channel: InternalChannel,

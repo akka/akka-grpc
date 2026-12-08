@@ -4,9 +4,12 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import akka.util.ByteString
 import io.grpc.{ Status, StatusException }
 
+// Used as a value, passed to newReader and newWriter.
+@InternalStableApi
 object Identity extends Codec {
   override val name = "identity"
 

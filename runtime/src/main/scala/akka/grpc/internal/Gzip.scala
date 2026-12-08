@@ -4,11 +4,14 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import java.io.{ ByteArrayInputStream, ByteArrayOutputStream }
 import java.util.zip.{ GZIPInputStream, GZIPOutputStream }
 
 import akka.util.ByteString
 
+// Used as a value, passed to newReader and newWriter.
+@InternalStableApi
 object Gzip extends Codec {
   override val name: String = "gzip"
 

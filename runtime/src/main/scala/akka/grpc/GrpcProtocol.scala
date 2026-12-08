@@ -73,7 +73,8 @@ trait GrpcProtocol {
  *
  * Core definitions for gRPC protocols.
  */
-@InternalApi
+// Methods called (detect, negotiate) and reader/writer types used from outside akka-grpc.
+@InternalStableApi
 object GrpcProtocol {
 
   private[grpc] def maxMessageSizeFromConfig(config: com.typesafe.config.Config, path: String): Int = {
