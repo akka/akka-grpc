@@ -17,6 +17,50 @@ import akka.util.ByteString
 @InternalApi private[akka] object DecodeBase64 {
   def apply(): Flow[ByteString, ByteString, NotUsed] =
     Flow[ByteString].via(new DecodeBase64)
+
+  private val padding = '='.toByte
+
+  /**
+   * Whether a run of `run` padding characters can follow `data` characters of a group of four.
+   */
+  private def validPadding(data: Int, run: Int): Boolean = data % 4 >= 2 && run <= 4 - data % 4
+
+  /**
+   * Decodes a single value. Padding is optional, and only valid at the end, after a partial group of four.
+   */
+  def decodeLenient(bytes: ByteString): ByteString = {
+    val pad = bytes.indexOf(padding)
+    if (pad < 0) bytes.decodeBase64
+    else {
+      if (bytes.drop(pad).exists(_ != padding) || !validPadding(pad, bytes.length - pad))
+        throw new IllegalArgumentException("Invalid base64 padding")
+      bytes.take(pad).decodeBase64
+    }
+  }
+
+  /**
+   * Decodes a body made of padded segments, as sent by clients that encode each chunk on its own,
+   * followed by an optional unpadded or partially padded last one. Padding must end a group of four,
+   * unless it is at the end of the input, so decoding does not depend on how the input is split into chunks.
+   */
+  def decodeSegments(bytes: ByteString): ByteString = {
+    val result = ByteString.newBuilder
+    var rest = bytes
+    while (rest.nonEmpty) {
+      val pad = rest.indexOf(padding)
+      if (pad < 0) {
+        result ++= rest.decodeBase64
+        rest = ByteString.empty
+      } else {
+        val end = pad + rest.drop(pad).takeWhile(_ == padding).length
+        if (!validPadding(pad, end - pad) || (end < rest.length && end % 4 != 0))
+          throw new IllegalArgumentException("Invalid base64 padding")
+        result ++= rest.take(pad).decodeBase64
+        rest = rest.drop(end)
+      }
+    }
+    result.result()
+  }
 }
 
 /**
@@ -42,7 +86,7 @@ import akka.util.ByteString
 
         if (decodeLength > 0) {
           val (decodeBytes, remaining) = buffer.splitAt(decodeLength)
-          push(out, decodeBytes.decodeBase64)
+          push(out, DecodeBase64.decodeSegments(decodeBytes))
           buffer = remaining
         } else {
           pull(in)
@@ -52,7 +96,7 @@ import akka.util.ByteString
       override def onUpstreamFinish(): Unit = {
         if (buffer.nonEmpty) {
           if (isAvailable(out)) {
-            push(out, buffer.decodeBase64)
+            push(out, DecodeBase64.decodeSegments(buffer))
             buffer = ByteString.empty
           }
         } else {
@@ -63,7 +107,7 @@ import akka.util.ByteString
       override def onPull(): Unit = {
         if (isClosed(in)) {
           if (buffer.nonEmpty) {
-            push(out, buffer.decodeBase64)
+            push(out, DecodeBase64.decodeSegments(buffer))
             buffer = ByteString.empty
           } else {
             completeStage()

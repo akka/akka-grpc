@@ -37,7 +37,12 @@ import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
 
   def encodeBinaryHeader(bytes: ByteString): String = bytes.encodeBase64.utf8String
 
-  def decodeBinaryHeader(value: String): ByteString = ByteString(value).decodeBase64
+  /** Accepts padded and unpadded values, as required by the gRPC HTTP/2 spec. */
+  def decodeBinaryHeader(value: String): ByteString = DecodeBase64.decodeLenient(ByteString(value))
+
+  def tryDecodeBinaryHeader(value: String): Option[ByteString] =
+    try Some(decodeBinaryHeader(value))
+    catch { case _: IllegalArgumentException => None }
 
   def toMap(list: List[(String, MetadataEntry)]): Map[String, List[MetadataEntry]] = {
     // This method is complicated by the changes to mapValues in scala 2.13.
@@ -185,33 +190,27 @@ class HeaderMetadataImpl(headers: immutable.Seq[HttpHeader] = immutable.Seq.empt
   override def getBinary(key: String): Option[ByteString] = {
     val lcKey = key.toLowerCase(Locale.ROOT)
     headers.reverseIterator.collectFirst {
-      case header if header.is(lcKey) =>
-        MetadataImpl.decodeBinaryHeader(header.value)
-    }
+      case header if header.is(lcKey) => MetadataImpl.tryDecodeBinaryHeader(header.value)
+    }.flatten
   }
 
   override def asMap: Map[String, List[MetadataEntry]] =
     map
 
   override def asList: List[(String, MetadataEntry)] =
-    headers.map(toKeyEntry).toList
+    headers.flatMap(toKeyEntry).toList
 
   override def attribute[T](key: AttributeKey[T]): Option[T] = None
 
   override def toString: String =
     MetadataImpl.niceStringRep(asMap)
 
-  private def toKeyEntry(header: HttpHeader): (String, MetadataEntry) = {
+  // a malformed binary value is left out, like getBinary does
+  private def toKeyEntry(header: HttpHeader): Option[(String, MetadataEntry)] = {
     val key = header.lowercaseName()
-    val entry =
-      if (key.endsWith(MetadataImpl.BINARY_SUFFIX)) {
-        val bytes = MetadataImpl.decodeBinaryHeader(header.value)
-        BytesEntry(bytes)
-      } else {
-        val text = header.value
-        StringEntry(text)
-      }
-    (key, entry)
+    if (key.endsWith(MetadataImpl.BINARY_SUFFIX))
+      MetadataImpl.tryDecodeBinaryHeader(header.value).map(bytes => key -> BytesEntry(bytes))
+    else Some(key -> StringEntry(header.value))
   }
 }
 
