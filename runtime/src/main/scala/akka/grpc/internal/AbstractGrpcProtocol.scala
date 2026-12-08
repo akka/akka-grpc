@@ -169,6 +169,8 @@ object AbstractGrpcProtocol {
       adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize, drainRejected))))
   }
 
+  private final val InitialFrameBufferSize = 4096
+
   class GrpcFramingDecoderStage(
       codec: Codec,
       deframe: (Int, ByteString) => Frame,
@@ -206,11 +208,44 @@ object AbstractGrpcProtocol {
         sealed case class ReadFrame(frameType: Int, length: Int) extends Step {
           private val compression = (frameType & 0x01) == 1
 
+          // A frame that is not complete in the parser buffer is copied into one array, doubled as needed
+          // and never larger than the frame. The parser buffer itself is compacted on every few pushes, making
+          // large frames quadratic to buffer. Copying also stops slices from keeping their backing arrays alive.
+          private var buffer: Array[Byte] = null
+          private var received = 0
+
+          private def append(bytes: ByteString): Unit = {
+            val needed = received.toLong + bytes.length
+            if (buffer eq null)
+              buffer = new Array[Byte](math.min(length.toLong, math.max(bytes.length, InitialFrameBufferSize)).toInt)
+            else if (needed > buffer.length)
+              buffer = java.util.Arrays
+                .copyOf(buffer, math.min(length.toLong, math.max(buffer.length.toLong * 2, needed)).toInt)
+            bytes.copyToArray(buffer, received, bytes.length)
+            received += bytes.length
+          }
+
+          override def canWorkWithPartialData: Boolean = true
+
           override def parse(reader: ByteReader): ParseResult[Frame] =
-            try ParseResult(
-              Some(deframe(frameType, codec.uncompress(compression, reader.take(length), maxMessageSize))),
-              ReadFrameHeader)
-            catch {
+            try {
+              val missing = length - received
+              if (reader.remainingSize < missing) {
+                append(reader.takeAll())
+                throw ByteStringParser.NeedMoreData
+              }
+              val data =
+                if (received == 0) reader.take(length)
+                else {
+                  append(reader.take(missing))
+                  val complete = ByteString.fromArrayUnsafe(buffer)
+                  buffer = null
+                  complete
+                }
+              ParseResult(
+                Some(deframe(frameType, codec.uncompress(compression, data, maxMessageSize))),
+                ReadFrameHeader)
+            } catch {
               case e: GrpcServiceException => reject(e)
               case s: StatusException =>
                 failStage(s) // handle explicitly to avoid noisy log
