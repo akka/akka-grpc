@@ -14,6 +14,7 @@ import akka.http.scaladsl.model.{ ContentType, HttpHeader, HttpResponse, Trailer
 import akka.http.scaladsl.model.HttpEntity.ChunkStreamPart
 import akka.stream.scaladsl.Flow
 import akka.util.ByteString
+import io.grpc.Status
 
 import scala.collection.immutable
 import scala.util.Try
@@ -123,11 +124,11 @@ object GrpcProtocol {
     /**
      * A Flow of Frames over a stream of messages encoded in gRPC framing that only
      * expects data frames, and produces the body of each data frame.
-     * This flow will throw IllegalStateException if anything other than a data frame is encountered.
+     * This flow fails with an INTERNAL status if anything other than a data frame is encountered.
      */
     val dataFrameDecoder: Flow[ByteString, ByteString, NotUsed] = frameDecoder.map {
       case DataFrame(data) => data
-      case _               => throw new IllegalStateException("Expected only Data frames in stream")
+      case _               => throw Status.INTERNAL.withDescription("Cannot read unknown frame").asRuntimeException()
     }
   }
 
