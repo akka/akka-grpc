@@ -21,8 +21,8 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
   override protected def writer(codec: Codec): GrpcProtocolWriter =
     AbstractGrpcProtocol.writer(this, codec, frame => encodeFrame(codec, frame), encodeDataToResponse(codec))
 
-  override protected def reader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
-    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, preDecodeStrict, preDecodeFlow)
+  override protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader =
+    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, preDecodeStrict, preDecodeFlow)
 
   private def encodeFrame(codec: Codec, frame: Frame): ChunkStreamPart =
     Chunk(postEncode(encodeFrameToBytes(codec, frame)))

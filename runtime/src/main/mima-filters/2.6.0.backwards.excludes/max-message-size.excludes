@@ -8,3 +8,4 @@ ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractG
 ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AkkaHttpClientUtils.responseToSource")
 ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.GrpcProtocolNative.reader")
 ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.GrpcProtocolWebBase.reader")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader$default$4")

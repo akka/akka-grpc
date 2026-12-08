@@ -68,8 +68,7 @@ Akka HTTP backend, to the compressed size and to the size after decompression.
 The Akka HTTP backend fails the call with status `RESOURCE_EXHAUSTED`. The Netty backend does the same, except that
 it reports `CANCELLED` when a compressed message is over the limit after decompression.
 
-Earlier versions had no limit with the Akka HTTP backend and a limit of 4 MiB with the Netty backend. A limit
-set through `channelBuilderOverrides` takes precedence over this setting.
+A limit set through `channelBuilderOverrides` takes precedence over this setting.
 
 ## Load balancing
 

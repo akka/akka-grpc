@@ -30,7 +30,7 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
     Set(contentType.mediaType, MediaType.applicationBinary(subType, MediaType.Compressible))
 
   private lazy val knownWriters = Codecs.supportedCodecs.map(c => c -> writer(c)).toMap.withDefault(writer)
-  private val knownReaders = new ConcurrentHashMap[(Codec, Int), GrpcProtocolReader]()
+  private val knownReaders = new ConcurrentHashMap[(Codec, Int, Boolean), GrpcProtocolReader]()
 
   /**
    * Obtains a writer for this protocol:
@@ -45,14 +45,25 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
    */
   override def newReader(codec: Codec): GrpcProtocolReader = newReader(codec, GrpcProtocol.DefaultMaxMessageSize)
 
-  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader = {
+  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    newReader(codec, maxMessageSize, drainRejected = true)
+
+  /**
+   * A reader for responses: when a message is rejected it cancels the response instead of reading the rest of it.
+   */
+  private[grpc] def newClientReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    newReader(codec, maxMessageSize, drainRejected = false)
+
+  private def newReader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader = {
     require(maxMessageSize > 0, "maxMessageSize must be larger than 0")
-    knownReaders.computeIfAbsent((codec, maxMessageSize), _ => reader(codec, maxMessageSize))
+    knownReaders.computeIfAbsent(
+      (codec, maxMessageSize, drainRejected),
+      _ => reader(codec, maxMessageSize, drainRejected))
   }
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 
-  protected def reader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader
+  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader
 
 }
 object AbstractGrpcProtocol {
@@ -117,6 +128,7 @@ object AbstractGrpcProtocol {
       codec: Codec,
       decodeFrame: (Int, ByteString) => Frame,
       maxMessageSize: Int,
+      drainRejected: Boolean,
       preDecodeStrict: ByteString => ByteString = null,
       preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null): GrpcProtocolReader = {
     val strictAdapter: ByteString => ByteString = if (preDecodeStrict eq null) identity else preDecodeStrict
@@ -139,10 +151,14 @@ object AbstractGrpcProtocol {
     GrpcProtocolReader(
       codec,
       decoder,
-      adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize))))
+      adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize, drainRejected))))
   }
 
-  class GrpcFramingDecoderStage(codec: Codec, deframe: (Int, ByteString) => Frame, maxMessageSize: Int)
+  class GrpcFramingDecoderStage(
+      codec: Codec,
+      deframe: (Int, ByteString) => Frame,
+      maxMessageSize: Int,
+      drainRejected: Boolean)
       extends ByteStringParser[Frame] {
     override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
       new ParsingLogic {
@@ -156,8 +172,7 @@ object AbstractGrpcProtocol {
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
-            if (length < 0 || length > maxMessageSize)
-              ParseResult(None, Discard(Codec.messageTooLarge(maxMessageSize)), acceptUpstreamFinish = false)
+            if (length < 0 || length > maxMessageSize) reject(Codec.messageTooLarge(maxMessageSize))
             else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
             else ParseResult(None, ReadFrame(frameType, length), acceptUpstreamFinish = false)
           }
@@ -171,22 +186,32 @@ object AbstractGrpcProtocol {
               Some(deframe(frameType, codec.uncompress(compression, reader.take(length), maxMessageSize))),
               ReadFrameHeader)
             catch {
-              case e: GrpcServiceException => ParseResult(None, Discard(e), acceptUpstreamFinish = false)
+              case e: GrpcServiceException => reject(e)
               case s: StatusException =>
                 failStage(s) // handle explicitly to avoid noisy log
                 ParseResult(None, Failed)
             }
         }
 
-        // Reads the rest of the stream without buffering it and fails at the end. Cancelling upstream
-        // instead would make Akka HTTP reset the HTTP/2 stream, hiding the status from the caller.
-        sealed case class Discard(error: GrpcServiceException) extends Step {
+        // With drainRejected the error goes downstream at once, but upstream is not cancelled: cancelling
+        // the request entity would make Akka HTTP reset the HTTP/2 stream and hide the status from the caller.
+        // The rest of the input is read and dropped, without buffering it.
+        private def reject(error: GrpcServiceException): ParseResult[Frame] =
+          if (drainRejected) {
+            fail(shape.out, error)
+            ParseResult(None, Discard)
+          } else {
+            failStage(error)
+            ParseResult(None, Failed)
+          }
+
+        case object Discard extends Step {
           override def canWorkWithPartialData: Boolean = true
           override def parse(reader: ByteReader): ParseResult[Frame] = {
             reader.takeAll()
             throw ByteStringParser.NeedMoreData
           }
-          override def onTruncation(): Unit = failStage(error)
+          override def onTruncation(): Unit = completeStage()
         }
 
         case object Failed extends Step {

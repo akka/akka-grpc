@@ -255,7 +255,7 @@ object AkkaHttpClientUtils {
           } else {
             Codecs.detect(response) match {
               case Success(codec) =>
-                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newReader(codec, maxMessageSize)
+                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newClientReader(codec, maxMessageSize)
                 val trailerPromise = Promise[immutable.Seq[HttpHeader]]()
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =

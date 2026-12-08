@@ -27,11 +27,11 @@ The Akka HTTP based server rejects inbound messages larger than `akka.grpc.serve
 (default 16 MiB). The call fails with status `RESOURCE_EXHAUSTED`. A compressed message is checked twice: its
 compressed size and its size after decompression must both be within the limit.
 
-When the declared size is over the limit, the server discards the rest of the request without buffering it, then
-fails the call. The limit applies to each message, not to the whole stream.
+When a message is over the limit, the call fails at once. The server keeps reading and discarding the rest of the
+request without buffering it, so the client sees `RESOURCE_EXHAUSTED` and not a stream reset. The limit applies to
+each message, not to the whole stream.
 
-Before this limit existed, the Akka HTTP server accepted messages of any size over HTTP/2. Services that receive
-messages over 16 MiB need a higher setting. For gRPC-Web over HTTP/1.1, the Akka HTTP `max-content-length` limit
+Services that receive messages over 16 MiB need a higher setting. For gRPC-Web over HTTP/1.1, the Akka HTTP `max-content-length` limit
 (default 8 MiB for the whole request) applies as well.
 
 ## Status codes
