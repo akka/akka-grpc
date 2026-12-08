@@ -4,11 +4,22 @@
 
 package akka.grpc.scaladsl.headers
 
+import akka.http.scaladsl.model.headers.RawHeader
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalatest.prop.TableDrivenPropertyChecks._
 
 class HeadersSpec extends AnyWordSpec with Matchers {
+  "Status.findIn()" should {
+    "find the status code" in {
+      `Status`.findIn(List(RawHeader("grpc-status", "9"))) should be(Some(9))
+    }
+
+    "ignore a malformed status code" in {
+      `Status`.findIn(List(RawHeader("grpc-status", "abc"))) should be(None)
+    }
+  }
+
   "Status-Message.value()" should {
     "use percent-encoding" in {
       // test cases taken from https://github.com/grpc/grpc-java/blob/79e75bace40cea7e4be72e7dcd1f41c3ad6ee857/api/src/test/java/io/grpc/StatusTest.java#L65

@@ -80,7 +80,7 @@ object `Status` extends ModeledCustomHeaderCompanion[`Status`] {
   override def parse(value: String): Try[`Status`] = Try(new `Status`(Integer.parseInt(value)))
 
   def findIn(headers: immutable.Seq[HttpHeader]): Option[Int] =
-    headers.collectFirst { case h if h.is(name) => Integer.parseInt(h.value()) }
+    headers.collectFirst { case h if h.is(name) => h.value().toIntOption }.flatten
 }
 
 // grpc-message must be percent encoded: https://github.com/grpc/grpc/issues/4672

@@ -354,9 +354,9 @@ object AkkaHttpClientUtils {
         new StatusRuntimeException(status, metadata)
       case Some(statusCode) =>
         val description = allHeaders.find(_.name == "grpc-message").map(_.value)
-        val status = Status
-          .fromCodeValue(statusCode.toInt)
-          .withDescription(description.orNull)
+        val status = statusCode.toIntOption
+          .map(code => Status.fromCodeValue(code).withDescription(description.orNull))
+          .getOrElse(Status.UNKNOWN.withDescription(s"Malformed grpc-status: $statusCode"))
           .augmentDescription(s"When calling rpc service: ${requestUri.toString()}")
         new StatusRuntimeException(status, metadata)
     }

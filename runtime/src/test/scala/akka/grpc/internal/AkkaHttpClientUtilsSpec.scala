@@ -103,6 +103,22 @@ class AkkaHttpClientUtilsSpec
       failure.asInstanceOf[StatusRuntimeException].getTrailers.get(keyBin) should be(ByteString("custom-trailer-value"))
     }
 
+    "map a malformed grpc-status to UNKNOWN" in {
+      Seq("abc", "", "99999999999", "1.5").foreach { malformed =>
+        val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+        val response = Future.successful(
+          HttpResponse(
+            OK,
+            List(RawHeader("grpc-status", malformed)),
+            Strict(GrpcProtocolNative.contentType, ByteString.empty)))
+        val source = AkkaHttpClientUtils.responseToSource(requestUri, response, null, false)
+
+        val failure = source.run().failed.futureValue
+        failure shouldBe a[StatusRuntimeException]
+        failure.asInstanceOf[StatusRuntimeException].getStatus.getCode should be(Status.Code.UNKNOWN)
+      }
+    }
+
     "map a strict 200 response with non-0 gRPC error code with a trailer to a failed stream with trailer metadata" in {
       val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
       val responseHeaders = List(RawHeader("grpc-status", "9"))
