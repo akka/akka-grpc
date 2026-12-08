@@ -10,6 +10,7 @@ import akka.stream.scaladsl.{ Keep, Sink, Source }
 import akka.stream.testkit.scaladsl.{ TestSink, TestSource }
 import akka.testkit.TestKit
 import akka.util.ByteString
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{ Millis, Seconds, Span }
@@ -22,9 +23,12 @@ class GrpcFramingDecoderSpec
     extends TestKit(ActorSystem("GrpcFramingDecoderSpec"))
     with AnyWordSpecLike
     with Matchers
-    with ScalaFutures {
+    with ScalaFutures
+    with BeforeAndAfterAll {
 
   implicit override val patienceConfig: PatienceConfig = PatienceConfig(Span(30, Seconds), Span(50, Millis))
+
+  override protected def afterAll(): Unit = shutdown()
 
   private val reader = GrpcProtocolNative.newReader(Identity)
 

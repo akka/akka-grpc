@@ -169,7 +169,7 @@ object AbstractGrpcProtocol {
       adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize, drainRejected))))
   }
 
-  private final val InitialFrameBufferSize = 4096
+  private final val InitialFrameBufferSize = 64 * 1024
 
   class GrpcFramingDecoderStage(
       codec: Codec,
