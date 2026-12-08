@@ -5,6 +5,7 @@
 package akka.grpc.internal
 
 import akka.NotUsed
+import akka.grpc.GrpcProtocol
 import akka.grpc.GrpcProtocol._
 import akka.http.scaladsl.model._
 import akka.http.scaladsl.model.HttpEntity.{ Chunk, ChunkStreamPart }
@@ -20,6 +21,9 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
 
   override protected def writer(codec: Codec): GrpcProtocolWriter =
     AbstractGrpcProtocol.writer(this, codec, frame => encodeFrame(codec, frame), encodeDataToResponse(codec))
+
+  override protected def reader(codec: Codec): GrpcProtocolReader =
+    reader(codec, GrpcProtocol.DefaultMaxMessageSize, drainRejected = true)
 
   override protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader =
     AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, preDecodeStrict, preDecodeFlow)

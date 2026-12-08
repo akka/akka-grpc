@@ -65,7 +65,10 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 
-  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader
+  protected def reader(codec: Codec): GrpcProtocolReader
+
+  // Concrete so that subclasses compiled against earlier versions keep linking, they ignore the limit
+  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader = reader(codec)
 
 }
 object AbstractGrpcProtocol {
