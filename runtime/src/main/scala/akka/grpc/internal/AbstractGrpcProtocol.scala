@@ -3,6 +3,8 @@
  */
 
 package akka.grpc.internal
+
+import akka.annotation.InternalStableApi
 import akka.NotUsed
 import akka.actor.Cancellable
 import akka.grpc.{ GrpcProtocol, GrpcServiceException }
@@ -23,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable
 import scala.concurrent.duration._
 
+// Methods called (newReader, newWriter) from outside akka-grpc. Not extended outside akka-grpc.
+@InternalStableApi
 abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
   override val contentType: ContentType.Binary =

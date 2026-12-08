@@ -6,7 +6,7 @@ package akka.grpc.internal
 
 import akka.NotUsed
 import akka.actor.{ ActorSystem, ClassicActorSystemProvider }
-import akka.annotation.InternalApi
+import akka.annotation.InternalStableApi
 import akka.grpc.GrpcProtocol.{ GrpcProtocolWriter, TrailerFrame }
 import akka.grpc.scaladsl.{ headers, GrpcExceptionHandler }
 import akka.grpc.{ ProtobufSerializer, Trailers }
@@ -26,7 +26,8 @@ import scala.util.control.NonFatal
  *
  * INTERNAL API
  */
-@InternalApi // consumed from generated classes so cannot be private
+// Methods called (status) from outside akka-grpc, and from generated classes so cannot be private
+@InternalStableApi
 object GrpcResponseHelpers {
   private val TrailerOk = GrpcEntityHelpers.trailer(Status.OK)
   private val TrailerOkAttribute = Trailer(TrailerOk.trailers)

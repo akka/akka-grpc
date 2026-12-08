@@ -4,6 +4,7 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import akka.http.javadsl.{ model => jm }
 import akka.http.scaladsl.{ model => sm }
 import akka.grpc.GrpcServiceException
@@ -12,6 +13,8 @@ import io.grpc.Status
 import scala.collection.immutable
 import scala.util.{ Failure, Success, Try }
 
+// Methods called (detect, negotiate) from outside akka-grpc.
+@InternalStableApi
 object Codecs {
   // TODO should this list be made user-extensible?
   val supportedCodecs = immutable.Seq(Gzip, Identity)

@@ -6,6 +6,7 @@ package akka.grpc.internal
 
 import akka.actor.ActorSystem
 import akka.annotation.InternalApi
+import akka.annotation.InternalStableApi
 import akka.event.LoggingAdapter
 import akka.grpc.GrpcClientSettings
 import akka.grpc.GrpcResponseMetadata
@@ -47,7 +48,8 @@ import scala.concurrent.Promise
 /**
  * INTERNAL API
  */
-@InternalApi
+// Methods called (callOptions) by generated code.
+@InternalStableApi
 object NettyClientUtils {
 
   // grpc-java cancels calls pending name resolution on shutdownNow, report those as closed instead

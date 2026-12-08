@@ -4,6 +4,7 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import akka.util.ByteString
 import akka.grpc.GrpcServiceException
 import io.grpc.Status
@@ -13,6 +14,8 @@ object Codec {
     new GrpcServiceException(Status.RESOURCE_EXHAUSTED.withDescription(s"gRPC message exceeds maximum size $maxSize"))
 }
 
+// Passed to newReader and newWriter. Implemented only by Identity and Gzip in akka-grpc.
+@InternalStableApi
 abstract class Codec {
   val name: String
 

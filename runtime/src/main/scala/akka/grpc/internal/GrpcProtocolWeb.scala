@@ -4,6 +4,7 @@
 
 package akka.grpc.internal
 
+import akka.annotation.InternalStableApi
 import akka.NotUsed
 import akka.grpc.GrpcProtocol
 import akka.grpc.GrpcProtocol._
@@ -14,6 +15,8 @@ import akka.util.{ ByteString, ByteStringBuilder }
 import io.grpc.{ Status, StatusException }
 import scala.collection.immutable
 
+// Only the supertype of the gRPC-web objects. Not extended outside akka-grpc.
+@InternalStableApi
 abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol(subType) {
   protected def postEncode(frame: ByteString): ByteString
   protected def preDecodeStrict(frame: ByteString): ByteString
@@ -86,6 +89,8 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
  *  - Data frames are encoded to a stream of [[Chunk]] as per the gRPC-web specification.
  *  - Trailer frames are encoded to a [[Chunk]] (containing a marked trailer frame) as per the gRPC-web specification.
  */
+// Methods called (newReader, newWriter) from outside akka-grpc.
+@InternalStableApi
 object GrpcProtocolWeb extends GrpcProtocolWebBase("grpc-web") {
 
   override final def postEncode(frame: ByteString): ByteString = frame
@@ -100,6 +105,8 @@ object GrpcProtocolWeb extends GrpcProtocolWebBase("grpc-web") {
  *
  * This is the same as `application/grpc-web+proto`, but with each chunk of the frame encoded gRPC data also base64 encoded.
  */
+// Methods called (newReader, newWriter) from outside akka-grpc.
+@InternalStableApi
 object GrpcProtocolWebText extends GrpcProtocolWebBase("grpc-web-text") {
 
   override final def postEncode(framed: ByteString): ByteString = framed.encodeBase64

@@ -11,7 +11,7 @@ import akka.grpc.GrpcProtocol.GrpcProtocolWriter
 import akka.http.scaladsl.model.HttpEntity.ChunkStreamPart
 import akka.stream.scaladsl.Source
 import akka.NotUsed
-import akka.annotation.InternalApi
+import akka.annotation.InternalStableApi
 import akka.grpc.scaladsl.GrpcExceptionHandler
 import akka.grpc.scaladsl.headers._
 import akka.http.scaladsl.model
@@ -19,7 +19,8 @@ import akka.http.scaladsl.model.{ HttpEntity, HttpHeader, HttpMethods, HttpReque
 
 import scala.collection.immutable
 
-@InternalApi
+// Methods called from outside akka-grpc.
+@InternalStableApi
 object GrpcRequestHelpers {
 
   def apply[T](
