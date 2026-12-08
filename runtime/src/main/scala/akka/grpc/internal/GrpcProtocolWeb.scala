@@ -6,7 +6,6 @@ package akka.grpc.internal
 
 import akka.annotation.InternalStableApi
 import akka.NotUsed
-import akka.grpc.GrpcProtocol
 import akka.grpc.GrpcProtocol._
 import akka.http.scaladsl.model._
 import akka.http.scaladsl.model.HttpEntity.{ Chunk, ChunkStreamPart }
@@ -25,9 +24,6 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
 
   override protected def writer(codec: Codec): GrpcProtocolWriter =
     AbstractGrpcProtocol.writer(this, codec, frame => encodeFrame(codec, frame), encodeDataToResponse(codec))
-
-  override protected def reader(codec: Codec): GrpcProtocolReader =
-    reader(codec, GrpcProtocol.DefaultMaxMessageSize, drainRejected = true)
 
   override protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader =
     // 0x80 marks a trailer frame and 0x01 a compressed one, the other bits are reserved

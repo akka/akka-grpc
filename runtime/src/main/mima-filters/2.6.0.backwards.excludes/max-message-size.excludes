@@ -1,0 +1,11 @@
+# internal API: max inbound message size
+# GrpcProtocol, AbstractGrpcProtocol and the reader internals are only called, never extended outside akka-grpc
+ProblemFilters.exclude[ReversedMissingMethodProblem]("akka.grpc.GrpcProtocol.newReader")
+ProblemFilters.exclude[ReversedMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader$default$3")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader$default$4")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol#GrpcFramingDecoderStage.this")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AkkaHttpClientUtils.responseToSource")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.GrpcProtocolNative.reader")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.GrpcProtocolWebBase.reader")
