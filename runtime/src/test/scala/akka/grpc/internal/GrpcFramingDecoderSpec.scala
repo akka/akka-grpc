@@ -61,17 +61,17 @@ class GrpcFramingDecoderSpec
     "fail when the stream ends in the middle of a frame body" in {
       val bytes = frameBytes(payload(1000))
       val probe = Source(bytes.take(500).grouped(100).toList).via(reader.frameDecoder).runWith(TestSink[Frame]())
-      probe.request(1).expectError().getMessage shouldBe "truncated data in ByteStringParser"
+      probe.request(1).expectError().getMessage shouldBe "INTERNAL: Truncated frame"
     }
 
     "fail when the stream ends in the middle of a header" in {
       val probe = Source.single(ByteString(0, 0, 0)).via(reader.frameDecoder).runWith(TestSink[Frame]())
-      probe.request(1).expectError().getMessage shouldBe "truncated data in ByteStringParser"
+      probe.request(1).expectError().getMessage shouldBe "INTERNAL: Truncated frame"
     }
 
     "fail when the stream ends right after a complete header" in {
       val probe = Source.single(frameBytes(payload(1000)).take(5)).via(reader.frameDecoder).runWith(TestSink[Frame]())
-      probe.request(1).expectError().getMessage shouldBe "truncated data in ByteStringParser"
+      probe.request(1).expectError().getMessage shouldBe "INTERNAL: Truncated frame"
     }
 
     "decode a gzip compressed frame split in chunks" in {

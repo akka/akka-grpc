@@ -14,7 +14,7 @@ import akka.grpc.GrpcProtocol.GrpcProtocolWriter
 import akka.grpc.internal.{ GrpcMetadataImpl, GrpcResponseHelpers, MissingParameterException }
 import akka.http.javadsl.model.HttpResponse
 import akka.japi.{ Function => jFunction }
-import io.grpc.{ Status, StatusRuntimeException }
+import io.grpc.{ Status, StatusException, StatusRuntimeException }
 
 import scala.concurrent.ExecutionException
 import akka.event.Logging
@@ -49,7 +49,10 @@ object GrpcExceptionHandler {
           case _: MissingParameterException        => INVALID_ARGUMENT
           case e: NotImplementedError              => Trailers(Status.UNIMPLEMENTED.withDescription(e.getMessage))
           case e: UnsupportedOperationException    => Trailers(Status.UNIMPLEMENTED.withDescription(e.getMessage))
-          case e: StatusRuntimeException           => Trailers(e.getStatus, new GrpcMetadataImpl(e.getTrailers))
+          case e: StatusRuntimeException =>
+            Trailers(e.getStatus, new GrpcMetadataImpl(Option(e.getTrailers).getOrElse(new io.grpc.Metadata())))
+          case e: StatusException =>
+            Trailers(e.getStatus, new GrpcMetadataImpl(Option(e.getTrailers).getOrElse(new io.grpc.Metadata())))
           case ex: PeerClosedStreamException =>
             log.warning("Peer closed stream unexpectedly: {}", ex.getMessage)
             INTERNAL // nobody will receive it anyway
