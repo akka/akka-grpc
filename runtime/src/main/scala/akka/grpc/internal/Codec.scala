@@ -5,6 +5,13 @@
 package akka.grpc.internal
 
 import akka.util.ByteString
+import akka.grpc.GrpcServiceException
+import io.grpc.Status
+
+object Codec {
+  private[grpc] def messageTooLarge(maxSize: Int): GrpcServiceException =
+    new GrpcServiceException(Status.RESOURCE_EXHAUSTED.withDescription(s"gRPC message exceeds maximum size $maxSize"))
+}
 
 abstract class Codec {
   val name: String
@@ -17,6 +24,16 @@ abstract class Codec {
    * codec will fail with a [[io.grpc.StatusException]] if the compressedBit is set.
    */
   def uncompress(compressedBitSet: Boolean, bytes: ByteString): ByteString
+
+  /**
+   * Like [[uncompress(Boolean, ByteString)]] but fails with a RESOURCE_EXHAUSTED
+   * [[akka.grpc.GrpcServiceException]] if the uncompressed data is larger than `maxSize`.
+   */
+  def uncompress(compressedBitSet: Boolean, bytes: ByteString, maxSize: Int): ByteString = {
+    val result = uncompress(compressedBitSet, bytes)
+    if (result.size > maxSize) throw Codec.messageTooLarge(maxSize)
+    result
+  }
 
   def isCompressed: Boolean = this != Identity
 }

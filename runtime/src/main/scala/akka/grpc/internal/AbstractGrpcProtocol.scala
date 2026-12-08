@@ -4,7 +4,8 @@
 
 package akka.grpc.internal
 import akka.NotUsed
-import akka.grpc.GrpcProtocol
+import akka.actor.Cancellable
+import akka.grpc.{ GrpcProtocol, GrpcServiceException }
 import akka.grpc.GrpcProtocol.{ Frame, GrpcProtocolReader, GrpcProtocolWriter }
 import akka.http.javadsl.{ model => jmodel }
 import akka.http.scaladsl.model.HttpEntity.ChunkStreamPart
@@ -18,7 +19,9 @@ import akka.util.{ ByteString, ByteStringBuilder }
 import io.grpc.StatusException
 
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable
+import scala.concurrent.duration._
 
 abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
 
@@ -29,7 +32,7 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
     Set(contentType.mediaType, MediaType.applicationBinary(subType, MediaType.Compressible))
 
   private lazy val knownWriters = Codecs.supportedCodecs.map(c => c -> writer(c)).toMap.withDefault(writer)
-  private lazy val knownReaders = Codecs.supportedCodecs.map(c => c -> reader(c)).toMap.withDefault(reader)
+  private val knownReaders = new ConcurrentHashMap[(Codec, Int, Boolean), GrpcProtocolReader]()
 
   /**
    * Obtains a writer for this protocol:
@@ -42,14 +45,35 @@ abstract class AbstractGrpcProtocol(subType: String) extends GrpcProtocol {
    *
    * @param codec the codec to use for compressed frames.
    */
-  override def newReader(codec: Codec): GrpcProtocolReader = knownReaders(codec)
+  override def newReader(codec: Codec): GrpcProtocolReader = newReader(codec, GrpcProtocol.DefaultMaxMessageSize)
+
+  override def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    newReader(codec, maxMessageSize, drainRejected = true)
+
+  /**
+   * A reader for responses: when a message is rejected it cancels the response instead of reading the rest of it.
+   */
+  private[grpc] def newClientReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader =
+    newReader(codec, maxMessageSize, drainRejected = false)
+
+  private def newReader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader = {
+    require(maxMessageSize > 0, "maxMessageSize must be larger than 0")
+    knownReaders.computeIfAbsent(
+      (codec, maxMessageSize, drainRejected),
+      _ => reader(codec, maxMessageSize, drainRejected))
+  }
 
   protected def writer(codec: Codec): GrpcProtocolWriter
 
   protected def reader(codec: Codec): GrpcProtocolReader
 
+  // Concrete so that subclasses compiled against earlier versions keep linking, they ignore the limit
+  protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader = reader(codec)
+
 }
 object AbstractGrpcProtocol {
+  // How long a server reader keeps discarding a rejected request, so the status can be written first
+  private[grpc] val DrainGracePeriod: FiniteDuration = 5.seconds
 
   /** Field marker to signal the start of an uncompressed frame */
   private val notCompressed: ByteString = ByteString(0)
@@ -107,11 +131,21 @@ object AbstractGrpcProtocol {
       encodeDataToResponse,
       Flow[Frame].map(encodeFrame))
 
+  // Kept for binary compatibility
   def reader(
       codec: Codec,
       decodeFrame: (Int, ByteString) => Frame,
       preDecodeStrict: ByteString => ByteString = null,
-      preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null): GrpcProtocolReader = {
+      preDecodeFlow: Flow[ByteString, ByteString, NotUsed] = null): GrpcProtocolReader =
+    reader(codec, decodeFrame, GrpcProtocol.DefaultMaxMessageSize, true, preDecodeStrict, preDecodeFlow)
+
+  def reader(
+      codec: Codec,
+      decodeFrame: (Int, ByteString) => Frame,
+      maxMessageSize: Int,
+      drainRejected: Boolean,
+      preDecodeStrict: ByteString => ByteString,
+      preDecodeFlow: Flow[ByteString, ByteString, NotUsed]): GrpcProtocolReader = {
     val strictAdapter: ByteString => ByteString = if (preDecodeStrict eq null) identity else preDecodeStrict
     val adapter: Flow[ByteString, Frame, NotUsed] => Flow[ByteString, Frame, NotUsed] =
       if (preDecodeFlow eq null) identity
@@ -122,19 +156,38 @@ object AbstractGrpcProtocol {
       val reader = new ByteReader(strictAdapter(bs))
       val frameType = reader.readByte()
       val length = reader.readIntBE()
+      if (length < 0 || length > maxMessageSize) throw Codec.messageTooLarge(maxMessageSize)
       val data = reader.take(length)
       if (reader.hasRemaining) throw new IllegalStateException("Unexpected data")
-      if ((frameType & 0x80) == 0) codec.uncompress((frameType & 1) == 1, data)
+      if ((frameType & 0x80) == 0) codec.uncompress((frameType & 1) == 1, data, maxMessageSize)
       else throw new IllegalStateException("Cannot read unknown frame")
     } catch { case ByteStringParser.NeedMoreData => throw new MissingParameterException }
 
-    GrpcProtocolReader(codec, decoder, adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame))))
+    GrpcProtocolReader(
+      codec,
+      decoder,
+      adapter(Flow.fromGraph(new GrpcFramingDecoderStage(codec, decodeFrame, maxMessageSize, drainRejected))))
   }
 
-  class GrpcFramingDecoderStage(codec: Codec, deframe: (Int, ByteString) => Frame) extends ByteStringParser[Frame] {
+  class GrpcFramingDecoderStage(
+      codec: Codec,
+      deframe: (Int, ByteString) => Frame,
+      maxMessageSize: Int,
+      drainRejected: Boolean,
+      drainGracePeriod: FiniteDuration = AbstractGrpcProtocol.DrainGracePeriod)
+      extends ByteStringParser[Frame] {
+    // Kept for binary compatibility
+    def this(codec: Codec, deframe: (Int, ByteString) => Frame) =
+      this(codec, deframe, GrpcProtocol.DefaultMaxMessageSize, true)
+
     override def createLogic(inheritedAttributes: Attributes): GraphStageLogic =
       new ParsingLogic {
         startWith(ReadFrameHeader)
+
+        private var drainTimeout: Cancellable = Cancellable.alreadyCancelled
+        private val stopDraining = getAsyncCallback[Unit](_ => completeStage())
+
+        override def postStop(): Unit = drainTimeout.cancel()
 
         trait Step extends ParseStep[Frame]
 
@@ -144,7 +197,8 @@ object AbstractGrpcProtocol {
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
-            if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
+            if (length < 0 || length > maxMessageSize) reject(Codec.messageTooLarge(maxMessageSize))
+            else if (length == 0) ParseResult(Some(deframe(frameType, ByteString.empty)), ReadFrameHeader)
             else ParseResult(None, ReadFrame(frameType, length), acceptUpstreamFinish = false)
           }
         }
@@ -154,13 +208,36 @@ object AbstractGrpcProtocol {
 
           override def parse(reader: ByteReader): ParseResult[Frame] =
             try ParseResult(
-              Some(deframe(frameType, codec.uncompress(compression, reader.take(length)))),
+              Some(deframe(frameType, codec.uncompress(compression, reader.take(length), maxMessageSize))),
               ReadFrameHeader)
             catch {
+              case e: GrpcServiceException => reject(e)
               case s: StatusException =>
                 failStage(s) // handle explicitly to avoid noisy log
                 ParseResult(None, Failed)
             }
+        }
+
+        // With drainRejected the error goes downstream at once, but upstream is not cancelled: cancelling
+        // the request entity would make Akka HTTP reset the HTTP/2 stream and hide the status from the caller.
+        // The rest of the input is read and dropped, without buffering it, until the drain grace period is over.
+        private def reject(error: GrpcServiceException): ParseResult[Frame] =
+          if (drainRejected) {
+            fail(shape.out, error)
+            drainTimeout = materializer.scheduleOnce(drainGracePeriod, () => stopDraining.invoke(()))
+            ParseResult(None, Discard)
+          } else {
+            failStage(error)
+            ParseResult(None, Failed)
+          }
+
+        case object Discard extends Step {
+          override def canWorkWithPartialData: Boolean = true
+          override def parse(reader: ByteReader): ParseResult[Frame] = {
+            reader.takeAll()
+            throw ByteStringParser.NeedMoreData
+          }
+          override def onTruncation(): Unit = completeStage()
         }
 
         case object Failed extends Step {

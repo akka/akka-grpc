@@ -20,7 +20,9 @@ object Gzip extends Codec {
     ByteString.fromArrayUnsafe(baos.toByteArray)
   }
 
-  override def uncompress(compressed: ByteString): ByteString = {
+  override def uncompress(compressed: ByteString): ByteString = uncompress(compressed, Int.MaxValue)
+
+  private def uncompress(compressed: ByteString, maxSize: Int): ByteString = {
     val gzis = new GZIPInputStream(new ByteArrayInputStream(compressed.toArray))
 
     val baos = new ByteArrayOutputStream(compressed.size)
@@ -28,6 +30,7 @@ object Gzip extends Codec {
     try {
       var read = gzis.read(buffer)
       while (read != -1) {
+        if (baos.size.toLong + read > maxSize) throw Codec.messageTooLarge(maxSize)
         baos.write(buffer, 0, read)
         read = gzis.read(buffer)
       }
@@ -37,5 +40,10 @@ object Gzip extends Codec {
 
   override def uncompress(compressedBitSet: Boolean, bytes: ByteString): ByteString =
     if (compressedBitSet) uncompress(bytes)
+    else bytes
+
+  override def uncompress(compressedBitSet: Boolean, bytes: ByteString, maxSize: Int): ByteString =
+    if (compressedBitSet) uncompress(bytes, maxSize)
+    else if (bytes.size > maxSize) throw Codec.messageTooLarge(maxSize)
     else bytes
 }

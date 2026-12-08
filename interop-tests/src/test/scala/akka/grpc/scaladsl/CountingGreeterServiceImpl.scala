@@ -27,6 +27,7 @@ class CountingGreeterServiceImpl extends GreeterService {
       in: akka.stream.scaladsl.Source[example.myapp.helloworld.grpc.helloworld.HelloRequest, akka.NotUsed])
       : scala.concurrent.Future[example.myapp.helloworld.grpc.helloworld.HelloReply] = ???
   def streamHellos(in: akka.stream.scaladsl.Source[example.myapp.helloworld.grpc.helloworld.HelloRequest, akka.NotUsed])
-      : akka.stream.scaladsl.Source[example.myapp.helloworld.grpc.helloworld.HelloReply, akka.NotUsed] = ???
+      : akka.stream.scaladsl.Source[example.myapp.helloworld.grpc.helloworld.HelloReply, akka.NotUsed] =
+    in.map(r => HelloReply(r.name))
 
 }

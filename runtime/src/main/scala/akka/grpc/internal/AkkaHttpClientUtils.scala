@@ -26,6 +26,7 @@ import akka.stream.scaladsl.Keep
 import akka.stream.scaladsl.Sink
 import akka.stream.scaladsl.Source
 import akka.stream.FlowShape
+import akka.stream.KillSwitches
 import akka.stream.Materializer
 import akka.stream.OverflowStrategy
 import akka.util.ByteString
@@ -218,12 +219,22 @@ object AkkaHttpClientUtils {
         implicit val serializer: ProtobufSerializer[I] = serializerFromMethodDescriptor(descriptor)
         val deserializer: ProtobufSerializer[O] = deserializerFromMethodDescriptor(descriptor)
         val scheme = if (settings.useTls) "https" else "http"
+        // The request stream stops when the call ends, also when the server answered before it was complete
+        val requestSwitch = KillSwitches.shared("grpc-request")
         val httpRequest = GrpcRequestHelpers(
           Uri(
             s"${scheme}://${settings.overrideAuthority.getOrElse(settings.serviceName)}/" + descriptor.getFullMethodName),
           GrpcEntityHelpers.metadataHeaders(headers.entries),
-          source)
-        responseToSource(httpRequest.uri, singleRequest(httpRequest), deserializer, streamingResponse)
+          source.via(requestSwitch.flow))
+        responseToSource(
+          httpRequest.uri,
+          singleRequest(httpRequest),
+          deserializer,
+          streamingResponse,
+          settings.maxInboundMessageSize).watchTermination() { (metadata, done) =>
+          done.onComplete(_ => requestSwitch.shutdown())
+          metadata
+        }
       }
     }
   }
@@ -238,6 +249,20 @@ object AkkaHttpClientUtils {
       deserializer: ProtobufSerializer[O],
       streamingResponse: Boolean)(
       implicit ec: ExecutionContext,
+      mat: Materializer): Source[O, Future[GrpcResponseMetadata]] =
+    responseToSource(requestUri, response, deserializer, streamingResponse, GrpcProtocol.DefaultMaxMessageSize)
+
+  /**
+   * INTERNAL API
+   */
+  @InternalApi
+  def responseToSource[O](
+      requestUri: Uri,
+      response: Future[HttpResponse],
+      deserializer: ProtobufSerializer[O],
+      streamingResponse: Boolean,
+      maxMessageSize: Int)(
+      implicit ec: ExecutionContext,
       mat: Materializer): Source[O, Future[GrpcResponseMetadata]] = {
     Source.lazyFutureSource[O, Future[GrpcResponseMetadata]](() => {
       response.map { response =>
@@ -249,7 +274,7 @@ object AkkaHttpClientUtils {
           } else {
             Codecs.detect(response) match {
               case Success(codec) =>
-                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newReader(codec)
+                implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newClientReader(codec, maxMessageSize)
                 val trailerPromise = Promise[immutable.Seq[HttpHeader]]()
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =

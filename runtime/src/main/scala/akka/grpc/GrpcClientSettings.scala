@@ -159,7 +159,8 @@ object GrpcClientSettings {
       clientConfiguration.getString("backend"),
       identity,
       getOptionalDuration(clientConfiguration, "service-discovery.refresh-interval"),
-      clientConfiguration.getBoolean("eager-connection"))
+      clientConfiguration.getBoolean("eager-connection"),
+      GrpcProtocol.maxMessageSizeFromConfig(clientConfiguration, "max-inbound-message-size"))
 
   private def getOptionalString(config: Config, path: String): Option[String] =
     config.getString(path) match {
@@ -217,7 +218,8 @@ final class GrpcClientSettings private (
     val backend: String,
     val channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = identity,
     val discoveryRefreshInterval: Option[FiniteDuration],
-    val eagerConnection: Boolean) {
+    val eagerConnection: Boolean,
+    val maxInboundMessageSize: Int = GrpcProtocol.DefaultMaxMessageSize) {
   require(
     Seq(sslContextProvider.isDefined, sslContext.isDefined, trustManager.isDefined).count(_ == true) < 2,
     "Only one of sslContextProvider, the sslContext or trustManager is allowed to be configured at the same time")
@@ -369,6 +371,15 @@ final class GrpcClientSettings private (
   def withEagerConnection(eagerConnection: Boolean): GrpcClientSettings =
     copy(eagerConnection = eagerConnection)
 
+  /**
+   * Maximum size of a single inbound message (after decompression). Larger messages fail
+   * the call with RESOURCE_EXHAUSTED. Applies to both the Netty and the Akka HTTP backend.
+   */
+  def withMaxInboundMessageSize(value: Int): GrpcClientSettings = {
+    require(value > 0, "maxInboundMessageSize must be larger than 0")
+    copy(maxInboundMessageSize = value)
+  }
+
   private def copy(
       serviceName: String = serviceName,
       servicePortName: Option[String] = servicePortName,
@@ -390,7 +401,8 @@ final class GrpcClientSettings private (
       backend: String = backend,
       channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = channelBuilderOverrides,
       discoveryRefreshInterval: Option[FiniteDuration] = discoveryRefreshInterval,
-      eagerConnection: Boolean = eagerConnection): GrpcClientSettings =
+      eagerConnection: Boolean = eagerConnection,
+      maxInboundMessageSize: Int = maxInboundMessageSize): GrpcClientSettings =
     new GrpcClientSettings(
       callCredentials = callCredentials,
       serviceDiscovery = serviceDiscovery,
@@ -413,6 +425,7 @@ final class GrpcClientSettings private (
       backend = backend,
       channelBuilderOverrides = channelBuilderOverrides,
       discoveryRefreshInterval = discoveryRefreshInterval,
-      eagerConnection = eagerConnection)
+      eagerConnection = eagerConnection,
+      maxInboundMessageSize = maxInboundMessageSize)
 
 }

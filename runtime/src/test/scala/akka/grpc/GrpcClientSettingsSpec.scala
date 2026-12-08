@@ -21,6 +21,20 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
 class GrpcClientSettingsSpec extends AnyWordSpec with Matchers with ScalaFutures with BeforeAndAfterAll {
+  "GrpcClientSettings max-inbound-message-size" should {
+    "default to 16 MiB and be overridable" in {
+      val settings = GrpcClientSettings.connectToServiceAt("localhost", 8080)(sys)
+      settings.maxInboundMessageSize shouldBe 16 * 1024 * 1024
+      settings.withMaxInboundMessageSize(1024).maxInboundMessageSize shouldBe 1024
+    }
+    "be read from config" in {
+      val config = ConfigFactory
+        .parseString("max-inbound-message-size = 1k\nhost = localhost")
+        .withFallback(sys.settings.config.getConfig("akka.grpc.client.\"*\""))
+      GrpcClientSettings.fromConfig(config)(sys).maxInboundMessageSize shouldBe 1024
+    }
+  }
+
   val clientWithServiceDiscovery = ConfigFactory.parseString("""
         //#config-service-discovery
         akka.grpc.client {

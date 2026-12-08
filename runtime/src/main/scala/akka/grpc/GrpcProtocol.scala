@@ -56,6 +56,15 @@ trait GrpcProtocol {
    */
   @InternalStableApi
   def newReader(codec: Codec): GrpcProtocolReader
+
+  /**
+   * INTERNAL API
+   *
+   * Constructs a protocol reader that fails the stream with RESOURCE_EXHAUSTED for messages larger than `maxMessageSize`.
+   * Implementations that do not override it ignore `maxMessageSize`.
+   */
+  @InternalStableApi
+  def newReader(codec: Codec, maxMessageSize: Int): GrpcProtocolReader = newReader(codec)
 }
 
 /**
@@ -65,6 +74,15 @@ trait GrpcProtocol {
  */
 @InternalApi
 object GrpcProtocol {
+
+  private[grpc] def maxMessageSizeFromConfig(config: com.typesafe.config.Config, path: String): Int = {
+    val bytes = config.getBytes(path)
+    require(bytes > 0 && bytes <= Int.MaxValue, s"$path must be larger than 0 and at most 2147483647 bytes")
+    bytes.toInt
+  }
+
+  /** Default maximum size of an inbound message, 16 MiB. */
+  val DefaultMaxMessageSize: Int = 16 * 1024 * 1024
 
   /** A frame in a logical gRPC protocol stream */
   sealed trait Frame
@@ -138,8 +156,16 @@ object GrpcProtocol {
    * @return the protocol reader for the request, and a protocol writer for the response.
    */
   def negotiate(request: jmodel.HttpRequest): Option[(Try[GrpcProtocolReader], GrpcProtocolWriter)] =
+    negotiate(request, DefaultMaxMessageSize)
+
+  /**
+   * Like `negotiate(request)`, with a maximum size for inbound messages.
+   */
+  def negotiate(
+      request: jmodel.HttpRequest,
+      maxMessageSize: Int): Option[(Try[GrpcProtocolReader], GrpcProtocolWriter)] =
     detect(request).map { variant =>
-      (Codecs.detect(request).map(variant.newReader), variant.newWriter(Codecs.negotiate(request)))
+      (Codecs.detect(request).map(variant.newReader(_, maxMessageSize)), variant.newWriter(Codecs.negotiate(request)))
     }
 
 }

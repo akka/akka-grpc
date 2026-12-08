@@ -59,6 +59,17 @@ You can find some more details about the Netty channel behavior in [the grpc con
 
 The Akka HTTP backed client always connects eagerly.
 
+## Maximum message size
+
+Inbound messages larger than `max-inbound-message-size` (default 16 MiB) fail the call. Set it in the client
+configuration or with @apidoc[GrpcClientSettings] `withMaxInboundMessageSize`. It applies to both the Netty and the
+Akka HTTP backend, to the compressed size and to the size after decompression.
+
+The Akka HTTP backend fails the call with status `RESOURCE_EXHAUSTED`. The Netty backend does the same, except that
+it reports `CANCELLED` when a compressed message is over the limit after decompression.
+
+A limit set through `channelBuilderOverrides` takes precedence over this setting.
+
 ## Load balancing
 
 When multiple endpoints are discovered for a gRPC client, currently one is
