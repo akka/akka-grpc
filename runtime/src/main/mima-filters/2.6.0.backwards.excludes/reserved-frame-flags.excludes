@@ -1,0 +1,3 @@
+# reject reserved frame flags, internal classes
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol.reader")
+ProblemFilters.exclude[DirectMissingMethodProblem]("akka.grpc.internal.AbstractGrpcProtocol#GrpcFramingDecoderStage.this")

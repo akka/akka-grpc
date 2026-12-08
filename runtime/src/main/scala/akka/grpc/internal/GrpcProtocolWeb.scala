@@ -9,9 +9,10 @@ import akka.grpc.GrpcProtocol
 import akka.grpc.GrpcProtocol._
 import akka.http.scaladsl.model._
 import akka.http.scaladsl.model.HttpEntity.{ Chunk, ChunkStreamPart }
+import akka.http.scaladsl.model.headers.RawHeader
 import akka.stream.scaladsl.Flow
 import akka.util.{ ByteString, ByteStringBuilder }
-import io.grpc.{ Status, StatusException }
+import io.grpc.Status
 import scala.collection.immutable
 
 abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol(subType) {
@@ -26,7 +27,8 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
     reader(codec, GrpcProtocol.DefaultMaxMessageSize, drainRejected = true)
 
   override protected def reader(codec: Codec, maxMessageSize: Int, drainRejected: Boolean): GrpcProtocolReader =
-    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, preDecodeStrict, preDecodeFlow)
+    // 0x80 marks a trailer frame and 0x01 a compressed one, the other bits are reserved
+    AbstractGrpcProtocol.reader(codec, decodeFrame, maxMessageSize, drainRejected, preDecodeStrict, preDecodeFlow, 0x7e)
 
   private def encodeFrame(codec: Codec, frame: Frame): ChunkStreamPart =
     Chunk(postEncode(encodeFrameToBytes(codec, frame)))
@@ -58,13 +60,8 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
           isTrailer = true)
     }
 
-  private final def decodeFrame(frameHeader: Int, data: ByteString): Frame = {
-    (frameHeader & 80) match {
-      case 0 => DataFrame(data)
-      case 1 => TrailerFrame(decodeTrailer(data))
-      case f => throw new StatusException(Status.INTERNAL.withDescription(s"Unknown frame type [$f]"))
-    }
-  }
+  private final def decodeFrame(frameHeader: Int, data: ByteString): Frame =
+    if ((frameHeader & 0x80) == 0) DataFrame(data) else TrailerFrame(decodeTrailer(data))
 
   private final def encodeTrailerHeaders(trailerHeaders: Iterator[(String, String)]): ByteString = {
     val builder = new ByteStringBuilder
@@ -75,7 +72,26 @@ abstract class GrpcProtocolWebBase(subType: String) extends AbstractGrpcProtocol
     builder.result()
   }
 
-  private final def decodeTrailer(data: ByteString): List[HttpHeader] = ???
+  private final def decodeTrailer(data: ByteString): List[HttpHeader] = {
+    def malformed = Status.INTERNAL.withDescription("Malformed trailer in gRPC-web frame").asRuntimeException()
+    val text = data.utf8String
+    if (text.isEmpty) Nil
+    else if (!text.endsWith("\r\n")) throw malformed
+    else
+      text
+        .dropRight(2)
+        .split("\r\n", -1)
+        .iterator
+        .map { line =>
+          val i = line.indexOf(':')
+          val name = if (i > 0) line.substring(0, i) else ""
+          if (name.isEmpty || !name.forall(TrailerNameChar) || line.exists(c => c == '\r' || c == '\n')) throw malformed
+          RawHeader(name, line.substring(i + 1).trim): HttpHeader
+        }
+        .toList
+  }
+
+  private val TrailerNameChar: Char => Boolean = c => c.isLetterOrDigit && c < 128 || "!#$%&'*+-.^_`|~".indexOf(c) >= 0
 
 }
 
