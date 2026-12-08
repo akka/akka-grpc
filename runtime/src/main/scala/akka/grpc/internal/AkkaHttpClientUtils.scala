@@ -247,8 +247,21 @@ object AkkaHttpClientUtils {
       requestUri: Uri,
       response: Future[HttpResponse],
       deserializer: ProtobufSerializer[O],
+      streamingResponse: Boolean)(
+      implicit ec: ExecutionContext,
+      mat: Materializer): Source[O, Future[GrpcResponseMetadata]] =
+    responseToSource(requestUri, response, deserializer, streamingResponse, GrpcProtocol.DefaultMaxMessageSize)
+
+  /**
+   * INTERNAL API
+   */
+  @InternalApi
+  def responseToSource[O](
+      requestUri: Uri,
+      response: Future[HttpResponse],
+      deserializer: ProtobufSerializer[O],
       streamingResponse: Boolean,
-      maxMessageSize: Int = GrpcProtocol.DefaultMaxMessageSize)(
+      maxMessageSize: Int)(
       implicit ec: ExecutionContext,
       mat: Materializer): Source[O, Future[GrpcResponseMetadata]] = {
     Source.lazyFutureSource[O, Future[GrpcResponseMetadata]](() => {
