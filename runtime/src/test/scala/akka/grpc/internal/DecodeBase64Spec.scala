@@ -5,14 +5,26 @@
 package akka.grpc.internal
 
 import akka.actor.ActorSystem
-import akka.stream.scaladsl.Source
+import akka.stream.scaladsl.{ Sink, Source }
 import akka.stream.testkit.scaladsl.TestSink
 import akka.testkit.TestKit
 import akka.util.ByteString
+import scala.concurrent.duration._
+
 import org.scalatest.BeforeAndAfterAll
+import org.scalatest.concurrent.ScalaFutures
+import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
 
-class DecodeBase64Spec extends TestKit(ActorSystem("DecodeBase64Spec")) with AnyWordSpecLike with BeforeAndAfterAll {
+class DecodeBase64Spec
+    extends TestKit(ActorSystem("DecodeBase64Spec"))
+    with AnyWordSpecLike
+    with Matchers
+    with ScalaFutures
+    with BeforeAndAfterAll {
+
+  private implicit val ec: scala.concurrent.ExecutionContext = system.dispatcher
+  implicit override val patienceConfig: PatienceConfig = PatienceConfig(5.seconds, 10.millis)
 
   private val data = ByteString(Range(-128, 128).map(_.toByte).toArray)
 
@@ -84,8 +96,10 @@ class DecodeBase64Spec extends TestKit(ActorSystem("DecodeBase64Spec")) with Any
 
   "DecodeBase64.decodeLenient" should {
     "accept padded, unpadded and partially padded input" in {
-      for (encoded <- Seq("YWJjZA==", "YWJjZA", "YWJjZA=")) {
-        assert(DecodeBase64.decodeLenient(ByteString(encoded)) == ByteString("abcd"))
+      for (encoded <- Seq("YWJjZA==", "YWJjZA", "YWJjZA=", "YWI=", "YWI")) {
+        assert(
+          DecodeBase64.decodeLenient(ByteString(encoded)).utf8String == "abcd".take(
+            if (encoded.startsWith("YWI")) 2 else 4))
       }
     }
 
@@ -95,6 +109,73 @@ class DecodeBase64Spec extends TestKit(ActorSystem("DecodeBase64Spec")) with Any
 
     "reject characters outside the base64 alphabet" in {
       assertThrows[IllegalArgumentException](DecodeBase64.decodeLenient(ByteString("YW!j")))
+    }
+
+    "reject padding anywhere but at the end of the value" in {
+      for (encoded <- Seq("QUJ=RA==", "QQ==Qg==", "QUJD=RA==", "QQ=QQ=QUJD", "=QUJD", "QUJD=")) {
+        withClue(encoded) { assertThrows[IllegalArgumentException](DecodeBase64.decodeLenient(ByteString(encoded))) }
+      }
+    }
+
+    "reject padding that does not follow a partial group" in {
+      for (encoded <- Seq("=", "====", "QQ=====", "QQQ==", "Q=", "Q==")) {
+        withClue(encoded) { assertThrows[IllegalArgumentException](DecodeBase64.decodeLenient(ByteString(encoded))) }
+      }
+    }
+  }
+
+  "DecodeBase64.decodeSegments" should {
+    "accept individually padded segments, then an unpadded or partially padded one" in {
+      assert(DecodeBase64.decodeSegments(ByteString("YQ==YWI=YWJjYWJjZA==")).utf8String == "aababcabcd")
+      assert(DecodeBase64.decodeSegments(ByteString("YQ==YWI")).utf8String == "aab")
+      assert(DecodeBase64.decodeSegments(ByteString("YQ==YWI=")).utf8String == "aab")
+      assert(DecodeBase64.decodeSegments(ByteString("QUJ=RA==QUJD")).utf8String == "ABDABC")
+    }
+
+    "reject padding that does not end a group of four" in {
+      for (encoded <- Seq("QQ=QQ=QUJD", "QQ=QUJD", "=", "====", "QQ===QUJD", "QQQ==")) {
+        withClue(encoded) { assertThrows[IllegalArgumentException](DecodeBase64.decodeSegments(ByteString(encoded))) }
+      }
+    }
+
+    "give the same result for any chunking as for the whole body" in {
+      val inputs = Seq(
+        "YQ==YWI=YWJjYWJjZA==",
+        "YQ==YWI",
+        "YQ==YWI=",
+        "YWJjZA",
+        "YWJjZA=",
+        "QQ=QQ=QUJD",
+        "QQ=QUJD",
+        "QUJ=RA==QUJD",
+        "QQ===QUJD",
+        "QQQ==",
+        "====",
+        "QUJDQQ=",
+        "QUJDQQ==QUJD",
+        "!!!!",
+        "QUJD!!!!")
+      def whole(input: String): Either[Throwable, ByteString] =
+        try Right(DecodeBase64.decodeSegments(ByteString(input)))
+        catch { case e: IllegalArgumentException => Left(e) }
+      def streamed(chunks: List[ByteString]): Either[Throwable, ByteString] =
+        Source(chunks)
+          .via(DecodeBase64())
+          .fold(ByteString.empty)(_.concat(_))
+          .runWith(Sink.head)
+          .transform(scala.util.Success(_))
+          .futureValue
+          .toEither
+      for (input <- inputs; size <- 1 to input.length) {
+        val streamedResult = streamed(ByteString(input).grouped(size).toList)
+        withClue(s"$input in chunks of $size: ") {
+          (whole(input), streamedResult) match {
+            case (Right(expected), Right(actual)) => actual shouldBe expected
+            case (Left(_), Left(_))               => succeed
+            case (w, s)                           => fail(s"whole: $w, streamed: $s")
+          }
+        }
+      }
     }
 
     "be used by the strict grpc-web-text decoder" in {

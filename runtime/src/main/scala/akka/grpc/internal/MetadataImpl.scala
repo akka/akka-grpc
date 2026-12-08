@@ -198,24 +198,19 @@ class HeaderMetadataImpl(headers: immutable.Seq[HttpHeader] = immutable.Seq.empt
     map
 
   override def asList: List[(String, MetadataEntry)] =
-    headers.map(toKeyEntry).toList
+    headers.flatMap(toKeyEntry).toList
 
   override def attribute[T](key: AttributeKey[T]): Option[T] = None
 
   override def toString: String =
     MetadataImpl.niceStringRep(asMap)
 
-  private def toKeyEntry(header: HttpHeader): (String, MetadataEntry) = {
+  // a malformed binary value is left out, like getBinary does
+  private def toKeyEntry(header: HttpHeader): Option[(String, MetadataEntry)] = {
     val key = header.lowercaseName()
-    val entry =
-      if (key.endsWith(MetadataImpl.BINARY_SUFFIX)) {
-        // keep a malformed value visible as text, so listing or logging metadata does not throw
-        MetadataImpl.tryDecodeBinaryHeader(header.value).fold[MetadataEntry](StringEntry(header.value))(BytesEntry(_))
-      } else {
-        val text = header.value
-        StringEntry(text)
-      }
-    (key, entry)
+    if (key.endsWith(MetadataImpl.BINARY_SUFFIX))
+      MetadataImpl.tryDecodeBinaryHeader(header.value).map(bytes => key -> BytesEntry(bytes))
+    else Some(key -> StringEntry(header.value))
   }
 }
 

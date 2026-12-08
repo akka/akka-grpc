@@ -103,13 +103,21 @@ class MetadataImplSpec extends AnyWordSpec with Matchers with ScalaFutures {
       }
     }
 
-    "not throw for a malformed value" in {
+    "reject padding anywhere but at the end of the value" in {
+      for (value <- Seq("ChQe=KA==", "QUJ=RA==", "QQ==Qg==", "QUJD=RA==", "=", "====", "QQ=====")) {
+        withClue(value) {
+          new HeaderMetadataImpl(List(RawHeader("key-bin", value))).getBinary("key-bin") shouldBe None
+        }
+      }
+    }
+
+    "not throw for a malformed value, and leave it out of the entries" in {
       val m = new HeaderMetadataImpl(List(RawHeader("ok-bin", "ChQeKA=="), RawHeader("bad-bin", "!!!!")))
       m.getBinary("bad-bin") shouldBe None
       m.getBinary("ok-bin") shouldBe Some(bytes)
-      m.asList.map(_._1) shouldBe List("ok-bin", "bad-bin")
-      m.asMap.keySet shouldBe Set("ok-bin", "bad-bin")
-      m.toString should include("bad-bin")
+      m.asList shouldBe List("ok-bin" -> BytesEntry(bytes))
+      m.asMap shouldBe Map("ok-bin" -> List(BytesEntry(bytes)))
+      m.toString should ((include("ok-bin") and not).include("bad-bin"))
     }
   }
 
