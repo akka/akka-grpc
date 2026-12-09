@@ -14,6 +14,7 @@ class HeadersSpec extends AnyWordSpec with Matchers {
     "find the status code" in {
       `Status`.findIn(List(RawHeader("grpc-status", "9"))) should be(Some(9))
       `Status`.findIn(List(RawHeader("grpc-status", "16"))) should be(Some(16))
+      `Status`.findIn(List(RawHeader("grpc-status", "00"))) should be(Some(0))
     }
 
     "return None without a status header" in {

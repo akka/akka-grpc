@@ -125,6 +125,17 @@ class AkkaHttpClientUtilsSpec
       }
     }
 
+    "treat grpc-status 00 as success" in {
+      val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+      val response = Future.successful(
+        HttpResponse(
+          OK,
+          List(RawHeader("grpc-status", "00")),
+          Strict(GrpcProtocolNative.contentType, ByteString.empty)))
+
+      AkkaHttpClientUtils.responseToSource(requestUri, response, null, false).run().futureValue shouldBe Done
+    }
+
     "map a malformed grpc-status in the trailers of a chunked response to UNKNOWN" in {
       val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
       val trailer = List(RawHeader("grpc-status", "abc"), RawHeader("grpc-message", "boom"))
