@@ -169,6 +169,9 @@ object AbstractGrpcProtocol {
   }
 
   private final val InitialFrameBufferSize = 64 * 1024
+  // Frames up to this size get a buffer of their exact size at once. A bigger frame starts with
+  // InitialFrameBufferSize and grows as data arrives, so a client has to send data to make the server reserve more.
+  private final val ExactFrameBufferLimit = 256 * 1024
 
   class GrpcFramingDecoderStage(
       codec: Codec,
@@ -208,16 +211,19 @@ object AbstractGrpcProtocol {
         sealed case class ReadFrame(frameType: Int, length: Int) extends Step {
           private val compression = (frameType & 0x01) == 1
 
-          // A frame that is not complete in the parser buffer is copied into one array, doubled as needed
-          // and never larger than the frame. The parser buffer itself is compacted on every few pushes, making
-          // large frames quadratic to buffer. Copying also stops slices from keeping their backing arrays alive.
+          // A frame that is not complete in the parser buffer is copied into one array. A small frame gets its exact
+          // size at once, a big one starts smaller and is doubled as needed, never larger than the frame. The parser
+          // buffer itself is compacted on every few pushes, making large frames quadratic to buffer. Copying also
+          // stops slices from keeping their backing arrays alive.
           private var buffer: Array[Byte] = null
           private var received = 0
 
           private def append(bytes: ByteString): Unit = {
             val needed = received.toLong + bytes.length
             if (buffer eq null)
-              buffer = new Array[Byte](math.min(length.toLong, math.max(bytes.length, InitialFrameBufferSize)).toInt)
+              buffer = new Array[Byte](
+                if (length <= ExactFrameBufferLimit) length
+                else math.min(length.toLong, math.max(bytes.length, InitialFrameBufferSize)).toInt)
             else if (needed > buffer.length)
               buffer = java.util.Arrays
                 .copyOf(buffer, math.min(length.toLong, math.max(buffer.length.toLong * 2, needed)).toInt)

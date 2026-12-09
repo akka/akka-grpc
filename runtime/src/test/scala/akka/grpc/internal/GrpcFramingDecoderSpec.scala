@@ -51,6 +51,16 @@ class GrpcFramingDecoderSpec
       decode(networkChunks(frameBytes(data), 1000)) shouldBe Seq(DataFrame(data))
     }
 
+    "decode frames around the buffer size limits, in chunks" in {
+      val sizes = Seq(64 * 1024 - 1, 64 * 1024, 64 * 1024 + 1, 256 * 1024 - 1, 256 * 1024, 256 * 1024 + 1, 600 * 1024)
+      for (size <- sizes; chunkSize <- Seq(1000, 16 * 1024, 100000)) {
+        val data = payload(size, size)
+        decode(networkChunks(frameBytes(data) ++ frameBytes(data), chunkSize)) shouldBe Seq(
+          DataFrame(data),
+          DataFrame(data))
+      }
+    }
+
     "decode several frames, with chunks that split headers and bodies" in {
       val datas = Seq(payload(10), payload(0), payload(5000, 1), payload(1), payload(70000, 2))
       val bytes = datas.map(frameBytes).reduce(_ ++ _)
