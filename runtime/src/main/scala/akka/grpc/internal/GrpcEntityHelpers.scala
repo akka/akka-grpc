@@ -69,7 +69,7 @@ object GrpcEntityHelpers {
 
   def statusHeaders(status: Status): List[HttpHeader] =
     List(headers.`Status`(status.getCode.value.toString)) ++ Option(status.getDescription).map(d =>
-      headers.`Status-Message`(d))
+      new headers.`Status-Message`(d))
 
   def metadataHeaders(metadata: Metadata): List[HttpHeader] =
     metadataHeaders(metadata.asList)

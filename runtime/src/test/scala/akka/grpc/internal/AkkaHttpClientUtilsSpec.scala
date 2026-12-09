@@ -108,7 +108,7 @@ class AkkaHttpClientUtilsSpec
         val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
         val headers = List(
           RawHeader("grpc-status", malformed),
-          RawHeader("grpc-message", "boom"),
+          RawHeader("grpc-message", "bo%C3%B6m"),
           RawHeader("custom-key", "custom-value-in-header"))
         val response =
           Future.successful(HttpResponse(OK, headers, Strict(GrpcProtocolNative.contentType, ByteString.empty)))
@@ -118,7 +118,7 @@ class AkkaHttpClientUtilsSpec
           failure shouldBe a[StatusRuntimeException]
           val exception = failure.asInstanceOf[StatusRuntimeException]
           exception.getStatus.getCode should be(Status.Code.UNKNOWN)
-          exception.getStatus.getDescription should include(s"Malformed grpc-status: $malformed: boom")
+          exception.getStatus.getDescription should include(s"Malformed grpc-status: $malformed: bo\u00f6m")
           exception.getStatus.getDescription should include("example.com")
           exception.getTrailers.get(key) should be("custom-value-in-header")
         }
@@ -150,6 +150,34 @@ class AkkaHttpClientUtilsSpec
       val exception = failure.asInstanceOf[StatusRuntimeException]
       exception.getStatus.getCode should be(Status.Code.UNKNOWN)
       exception.getStatus.getDescription should include("Malformed grpc-status: abc: boom")
+    }
+
+    "decode a percent-encoded grpc-message in the description" in {
+      def raw(text: String): String =
+        new String(text.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1)
+      val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+      val unencoded = "Fehler: gr\u00f6\u00dfer als 5% \n \ud800\udc01"
+      Seq(
+        // as the server of this library sends it
+        new akka.grpc.scaladsl.headers.`Status-Message`(unencoded).value() -> unencoded,
+        "a%20b" -> "a b",
+        // decoded once, not twice
+        "100%2541" -> "100%41",
+        // raw UTF-8 from a server that does not encode, as akka-http gives it: one char per byte
+        raw("gr\u00f6\u00dfer als 5% x") -> "gr\u00f6\u00dfer als 5% x",
+        raw("gr\u00f6\u00dfer") -> "gr\u00f6\u00dfer",
+        // a broken escape is kept as it is
+        "100%zz" -> "100%zz").foreach {
+        case (encoded, expected) =>
+          val headers = List(RawHeader("grpc-status", "9"), RawHeader("grpc-message", encoded))
+          val response =
+            Future.successful(HttpResponse(OK, headers, Strict(GrpcProtocolNative.contentType, ByteString.empty)))
+
+          val failure = AkkaHttpClientUtils.responseToSource(requestUri, response, null, false).run().failed.futureValue
+          withClue(encoded) {
+            failure.asInstanceOf[StatusRuntimeException].getStatus.getDescription should startWith(expected)
+          }
+      }
     }
 
     "map a strict 200 response with non-0 gRPC error code with a trailer to a failed stream with trailer metadata" in {

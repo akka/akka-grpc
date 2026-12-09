@@ -70,6 +70,13 @@ class HeadersSpec extends AnyWordSpec with Matchers {
       }
     }
 
+    "should keep a string that holds Unicode characters as it is" in {
+      val text = "gr\u00f6\u00dfer \u20ac"
+      `Status-Message`(text).unencodedValue should equal(text)
+      `Status-Message`(text).value() should equal("gr%C3%B6%C3%9Fer %E2%82%AC")
+      `Status-Message`.parse(text).get.unencodedValue should equal(text)
+    }
+
     "should decode as is in case two chars following percent cannot be decoded as hex" in {
       val inAndExpectedOut = Table(
         ("raw input", "expected decoded value"),

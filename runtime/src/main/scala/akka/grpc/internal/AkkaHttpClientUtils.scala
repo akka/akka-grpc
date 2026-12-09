@@ -9,6 +9,7 @@ import akka.annotation.InternalApi
 import akka.event.LoggingAdapter
 import akka.grpc.GrpcProtocol.GrpcProtocolReader
 import akka.grpc._
+import akka.grpc.scaladsl.headers.PercentEncoding
 import akka.grpc.scaladsl.headers.{ Status => StatusHeader }
 import akka.http.scaladsl.model.HttpEntity.Chunk
 import akka.http.scaladsl.model.HttpEntity.Chunked
@@ -351,7 +352,8 @@ object AkkaHttpClientUtils {
           .augmentDescription(s"When calling rpc service: ${requestUri.toString()}")
         new StatusRuntimeException(status, metadata)
       case Some(statusCode) =>
-        val message = allHeaders.find(_.name == "grpc-message").map(_.value)
+        val message =
+          allHeaders.find(_.name == "grpc-message").map(h => PercentEncoding.Decoder.decodeWireValue(h.value))
         val status = (StatusHeader.parseCode(statusCode) match {
           case Some(code) => Status.fromCodeValue(code).withDescription(message.orNull)
           case None =>
