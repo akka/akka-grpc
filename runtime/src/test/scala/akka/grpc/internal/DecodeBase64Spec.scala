@@ -132,6 +132,64 @@ class DecodeBase64Spec
       assert(DecodeBase64.decodeSegments(ByteString("QUJ=RA==QUJD")).utf8String == "ABDABC")
     }
 
+    "find padding in any buffer of a ByteString made of several" in {
+      val parts = Seq("YWJj", "YQ", "==YWI=", "", "YWJjYWJjZA==", "YWJj")
+      val rope = parts.map(ByteString(_)).foldLeft(ByteString.empty)(_ ++ _)
+      assert(DecodeBase64.decodeSegments(rope) == DecodeBase64.decodeSegments(ByteString(parts.mkString)))
+      assert(DecodeBase64.decodeSegments(rope).utf8String == "abcaababcabcdabc")
+      assert(DecodeBase64.decodeLenient(ByteString("YWJj") ++ ByteString("ZA==")).utf8String == "abcd")
+    }
+
+    "decode many padded segments in a ByteString of many buffers in linear time" in {
+      // A client can send small DATA frames that arrive as one element with a buffer per frame
+      val segments = 65536
+      val rope = (1 to segments).foldLeft(ByteString.empty)((acc, _) => acc ++ ByteString("QQ=="))
+      val start = System.nanoTime()
+      val decoded = DecodeBase64.decodeSegments(rope)
+      val tookMillis = (System.nanoTime() - start) / 1000000
+      decoded shouldBe ByteString("A" * segments)
+      // quadratic behavior takes several seconds here (7 s measured), linear takes a few milliseconds
+      tookMillis should be < 1000L
+    }
+
+    "decode a slice of a larger array" in {
+      val input = ByteString("xxYQ==YQ==yy").slice(2, 10)
+      DecodeBase64.decodeSegments(input) shouldBe ByteString("aa")
+    }
+
+    "give the same result as decoding one segment at a time, for every short input" in {
+      def reference(bytes: ByteString): Either[Class[_], ByteString] =
+        try {
+          val result = ByteString.newBuilder
+          var rest = bytes
+          while (rest.nonEmpty) {
+            val pad = rest.indexOf('='.toByte)
+            if (pad < 0) {
+              result ++= rest.decodeBase64
+              rest = ByteString.empty
+            } else {
+              val end = pad + rest.drop(pad).takeWhile(_ == '='.toByte).length
+              val run = end - pad
+              if (!(pad % 4 >= 2 && run <= 4 - pad % 4) || (end < rest.length && end % 4 != 0))
+                throw new IllegalArgumentException("Invalid base64 padding")
+              result ++= rest.take(pad).decodeBase64
+              rest = rest.drop(end)
+            }
+          }
+          Right(result.result())
+        } catch { case e: IllegalArgumentException => Left(e.getClass) }
+      def actual(bytes: ByteString): Either[Class[_], ByteString] =
+        try Right(DecodeBase64.decodeSegments(bytes))
+        catch { case e: IllegalArgumentException => Left(e.getClass) }
+
+      val alphabet = "AQ=!"
+      for (length <- 0 to 8; n <- 0 until math.pow(alphabet.length, length).toInt) {
+        val input = ByteString(
+          Seq.tabulate(length)(i => alphabet((n / math.pow(alphabet.length, i).toInt) % alphabet.length)).mkString)
+        withClue(input.utf8String + ": ") { actual(input) shouldBe reference(input) }
+      }
+    }
+
     "reject padding that does not end a group of four" in {
       for (encoded <- Seq("QQ=QQ=QUJD", "QQ=QUJD", "=", "====", "QQ===QUJD", "QQQ==")) {
         withClue(encoded) { assertThrows[IllegalArgumentException](DecodeBase64.decodeSegments(ByteString(encoded))) }

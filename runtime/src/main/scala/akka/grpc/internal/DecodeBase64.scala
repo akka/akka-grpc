@@ -12,6 +12,8 @@ import akka.stream.{ Attributes, FlowShape, Inlet, Outlet }
 import akka.util.ByteString
 import io.grpc.StatusRuntimeException
 
+import java.nio.charset.StandardCharsets
+
 /**
  * INTERNAL API
  */
@@ -45,22 +47,35 @@ import io.grpc.StatusRuntimeException
    * unless it is at the end of the input, so decoding does not depend on how the input is split into chunks.
    */
   def decodeSegments(bytes: ByteString): ByteString = {
-    val result = ByteString.newBuilder
-    var rest = bytes
-    while (rest.nonEmpty) {
-      val pad = rest.indexOf(padding)
-      if (pad < 0) {
-        result ++= rest.decodeBase64
-        rest = ByteString.empty
-      } else {
-        val end = pad + rest.drop(pad).takeWhile(_ == padding).length
-        if (!validPadding(pad, end - pad) || (end < rest.length && end % 4 != 0))
-          throw new IllegalArgumentException("Invalid base64 padding")
-        result ++= rest.take(pad).decodeBase64
-        rest = rest.drop(end)
-      }
+    // Slicing a ByteString of several buffers walks the buffer list, so copy it into one array once.
+    // Searching a String is much faster than ByteString.indexOf, which reads one byte at a time
+    val compact = bytes match {
+      case rope: ByteString.ByteStrings => rope.compact
+      case single                       => single
     }
-    result.result()
+    val text = compact.decodeString(StandardCharsets.ISO_8859_1)
+    val firstPad = text.indexOf('=')
+    if (firstPad < 0) compact.decodeBase64
+    else {
+      val result = ByteString.newBuilder
+      var from = 0
+      var pad = firstPad
+      while (from < text.length) {
+        if (pad < 0) {
+          result ++= compact.drop(from).decodeBase64
+          from = text.length
+        } else {
+          var end = pad
+          while (end < text.length && text.charAt(end) == '=') end += 1
+          if (!validPadding(pad - from, end - pad) || (end < text.length && (end - from) % 4 != 0))
+            throw new IllegalArgumentException("Invalid base64 padding")
+          result ++= compact.slice(from, pad).decodeBase64
+          from = end
+          pad = text.indexOf('=', from)
+        }
+      }
+      result.result()
+    }
   }
 
   /** Like `decodeSegments`, failing with an INTERNAL status for invalid input. */
