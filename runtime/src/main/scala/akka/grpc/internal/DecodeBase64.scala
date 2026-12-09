@@ -10,6 +10,7 @@ import akka.stream.scaladsl.Flow
 import akka.stream.stage.{ GraphStage, GraphStageLogic, InHandler, OutHandler }
 import akka.stream.{ Attributes, FlowShape, Inlet, Outlet }
 import akka.util.ByteString
+import io.grpc.StatusRuntimeException
 
 /**
  * INTERNAL API
@@ -61,6 +62,13 @@ import akka.util.ByteString
     }
     result.result()
   }
+
+  /** Like `decodeSegments`, failing with an INTERNAL status for invalid input. */
+  def decode(bytes: ByteString): ByteString =
+    try decodeSegments(bytes)
+    catch {
+      case e: IllegalArgumentException => throw MalformedInput.exception("Invalid base64 message", e)
+    }
 }
 
 /**
@@ -78,6 +86,10 @@ import akka.util.ByteString
     new GraphStageLogic(shape) with InHandler with OutHandler {
       private var buffer: ByteString = ByteString.empty
 
+      private def decodeAndPush(bytes: ByteString): Unit =
+        try push(out, DecodeBase64.decode(bytes))
+        catch { case e: StatusRuntimeException => failStage(e) } // handled here, not thrown, to avoid an error log
+
       override def onPush(): Unit = {
         buffer ++= grab(in)
 
@@ -86,7 +98,7 @@ import akka.util.ByteString
 
         if (decodeLength > 0) {
           val (decodeBytes, remaining) = buffer.splitAt(decodeLength)
-          push(out, DecodeBase64.decodeSegments(decodeBytes))
+          decodeAndPush(decodeBytes)
           buffer = remaining
         } else {
           pull(in)
@@ -96,7 +108,7 @@ import akka.util.ByteString
       override def onUpstreamFinish(): Unit = {
         if (buffer.nonEmpty) {
           if (isAvailable(out)) {
-            push(out, DecodeBase64.decodeSegments(buffer))
+            decodeAndPush(buffer)
             buffer = ByteString.empty
           }
         } else {
@@ -107,7 +119,7 @@ import akka.util.ByteString
       override def onPull(): Unit = {
         if (isClosed(in)) {
           if (buffer.nonEmpty) {
-            push(out, DecodeBase64.decodeSegments(buffer))
+            decodeAndPush(buffer)
             buffer = ByteString.empty
           } else {
             completeStage()

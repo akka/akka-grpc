@@ -18,7 +18,7 @@ import akka.stream.impl.io.ByteStringParser.{ ByteReader, ParseResult, ParseStep
 import akka.stream.scaladsl.Flow
 import akka.stream.stage.GraphStageLogic
 import akka.util.{ ByteString, ByteStringBuilder }
-import io.grpc.{ Status, StatusException }
+import io.grpc.StatusException
 
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -152,10 +152,14 @@ object AbstractGrpcProtocol {
       val length = reader.readIntBE()
       if (length < 0 || length > maxMessageSize) throw Codec.messageTooLarge(maxMessageSize)
       val data = reader.take(length)
-      if (reader.hasRemaining) throw new IllegalStateException("Unexpected data")
+      if (reader.hasRemaining) throw MalformedInput.exception("Unexpected data after frame")
       if ((frameType & (0x80 | reservedFlags)) == 0) codec.uncompress((frameType & 1) == 1, data, maxMessageSize)
-      else throw new IllegalStateException("Cannot read unknown frame")
-    } catch { case ByteStringParser.NeedMoreData => throw new MissingParameterException }
+      else throw MalformedInput.exception("Cannot read unknown frame")
+    } catch {
+      case ByteStringParser.NeedMoreData =>
+        if (bs.isEmpty) throw new MissingParameterException
+        else throw MalformedInput.exception("Truncated frame")
+    }
 
     GrpcProtocolReader(
       codec,
@@ -186,10 +190,12 @@ object AbstractGrpcProtocol {
         trait Step extends ParseStep[Frame]
 
         object ReadFrameHeader extends Step {
+          override def onTruncation(): Unit = failStage(MalformedInput.exception("Truncated frame"))
+
           override def parse(reader: ByteReader): ParseResult[Frame] = {
             val frameType = reader.readByte()
             if ((frameType & reservedFlags) != 0)
-              throw Status.INTERNAL.withDescription("Cannot read unknown frame").asRuntimeException()
+              throw MalformedInput.exception("Cannot read unknown frame")
             // If we want to support > 2GB frames, this should be unsigned
             val length = reader.readIntBE()
 
@@ -220,6 +226,8 @@ object AbstractGrpcProtocol {
           }
 
           override def canWorkWithPartialData: Boolean = true
+
+          override def onTruncation(): Unit = failStage(MalformedInput.exception("Truncated frame"))
 
           override def parse(reader: ByteReader): ParseResult[Frame] =
             try {

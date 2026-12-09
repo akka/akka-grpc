@@ -5,7 +5,7 @@
 package akka.grpc.internal
 
 import akka.annotation.InternalStableApi
-import java.io.{ ByteArrayInputStream, ByteArrayOutputStream }
+import java.io.{ ByteArrayInputStream, ByteArrayOutputStream, IOException }
 import java.util.zip.{ GZIPInputStream, GZIPOutputStream }
 
 import akka.util.ByteString
@@ -25,21 +25,24 @@ object Gzip extends Codec {
 
   override def uncompress(compressed: ByteString): ByteString = uncompress(compressed, Int.MaxValue)
 
-  private def uncompress(compressed: ByteString, maxSize: Int): ByteString = {
-    val gzis = new GZIPInputStream(new ByteArrayInputStream(compressed.toArray))
-
-    val baos = new ByteArrayOutputStream(compressed.size)
-    val buffer = new Array[Byte](32 * 1024)
+  private def uncompress(compressed: ByteString, maxSize: Int): ByteString =
     try {
-      var read = gzis.read(buffer)
-      while (read != -1) {
-        if (baos.size.toLong + read > maxSize) throw Codec.messageTooLarge(maxSize)
-        baos.write(buffer, 0, read)
-        read = gzis.read(buffer)
-      }
-    } finally gzis.close()
-    ByteString.fromArrayUnsafe(baos.toByteArray)
-  }
+      val gzis = new GZIPInputStream(new ByteArrayInputStream(compressed.toArray))
+
+      val baos = new ByteArrayOutputStream(compressed.size)
+      val buffer = new Array[Byte](32 * 1024)
+      try {
+        var read = gzis.read(buffer)
+        while (read != -1) {
+          if (baos.size.toLong + read > maxSize) throw Codec.messageTooLarge(maxSize)
+          baos.write(buffer, 0, read)
+          read = gzis.read(buffer)
+        }
+      } finally gzis.close()
+      ByteString.fromArrayUnsafe(baos.toByteArray)
+    } catch {
+      case e: IOException => throw MalformedInput.exception("Failed to decompress gzip message", e)
+    }
 
   override def uncompress(compressedBitSet: Boolean, bytes: ByteString): ByteString =
     if (compressedBitSet) uncompress(bytes)

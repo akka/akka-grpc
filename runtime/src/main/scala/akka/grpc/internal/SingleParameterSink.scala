@@ -35,9 +35,10 @@ import scala.concurrent.{ Future, Promise }
         override def preStart(): Unit = pull(in)
 
         def onPush(): Unit = {
-          p.success(grab(in))
-          // We expect only a completion
-          pull(in)
+          val element = grab(in)
+          // The call already got its message, a further one is dropped by ending the stage without logging an error
+          if (p.trySuccess(element)) pull(in)
+          else failStage(MalformedInput.exception("Unexpected data after message"))
         }
 
         override def onUpstreamFinish(): Unit = {

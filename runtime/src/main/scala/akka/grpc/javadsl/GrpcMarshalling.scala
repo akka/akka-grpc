@@ -63,7 +63,10 @@ object GrpcMarshalling {
       u: ProtobufSerializer[T],
       mat: Materializer,
       reader: GrpcProtocolReader): CompletionStage[T] =
-    data.via(reader.dataFrameDecoder).map(u.deserialize).runWith(SingleParameterSink.create[T](), mat)
+    data
+      .via(reader.dataFrameDecoder)
+      .map(MalformedInput.deserialize(u, _))
+      .runWith(SingleParameterSink.create[T](), mat)
 
   def unmarshal[T](
       entity: HttpEntity,
@@ -73,7 +76,7 @@ object GrpcMarshalling {
     entity match {
       case strict: HttpEntity.Strict =>
         try {
-          CompletableFuture.completedFuture(u.deserialize(reader.decodeSingleFrame(strict.getData)))
+          CompletableFuture.completedFuture(MalformedInput.deserialize(u, reader.decodeSingleFrame(strict.getData)))
         } catch {
           case NonFatal(ex) => failure(ex)
         }
@@ -89,7 +92,7 @@ object GrpcMarshalling {
       data
         .mapMaterializedValue(_ => NotUsed)
         .via(reader.dataFrameDecoder)
-        .map(japiFunction(u.deserialize))
+        .map(japiFunction(MalformedInput.deserialize(u, _: ByteString)))
         // In gRPC we signal failure by returning an error code, so we
         // don't want the cancellation bubbled out
         .via(new CancellationBarrierGraphStage)
