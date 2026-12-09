@@ -79,8 +79,20 @@ object `Status` extends ModeledCustomHeaderCompanion[`Status`] {
 
   override def parse(value: String): Try[`Status`] = Try(new `Status`(Integer.parseInt(value)))
 
+  /** The status code in a `grpc-status` value: one or two ASCII digits, with a value of at most 16. */
+  private[grpc] def parseCode(value: String): Option[Int] =
+    if (value.nonEmpty && value.length <= 2 && value.forall(c => c >= '0' && c <= '9'))
+      Some(value.toInt).filter(_ <= 16)
+    else None
+
+  /**
+   * The status code of the first `grpc-status` header, or `None` if there is no such header.
+   * A value that is not a valid status code gives UNKNOWN (2).
+   */
   def findIn(headers: immutable.Seq[HttpHeader]): Option[Int] =
-    headers.collectFirst { case h if h.is(name) => Integer.parseInt(h.value()) }
+    headers.collectFirst {
+      case h if h.is(name) => parseCode(h.value()).getOrElse(io.grpc.Status.Code.UNKNOWN.value())
+    }
 }
 
 // grpc-message must be percent encoded: https://github.com/grpc/grpc/issues/4672
