@@ -103,22 +103,42 @@ class AkkaHttpClientUtilsSpec
       failure.asInstanceOf[StatusRuntimeException].getTrailers.get(keyBin) should be(ByteString("custom-trailer-value"))
     }
 
-    "map a malformed grpc-status to UNKNOWN" in {
-      Seq("abc", "", "99999999999", "1.5").foreach { malformed =>
+    "map a malformed grpc-status to UNKNOWN, keeping the grpc-message and the metadata" in {
+      Seq("abc", "", "+0", "-0", "-1", "17", "100", "1.5", "99999999999").foreach { malformed =>
         val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
-        val response = Future.successful(
-          HttpResponse(
-            OK,
-            List(RawHeader("grpc-status", malformed)),
-            Strict(GrpcProtocolNative.contentType, ByteString.empty)))
-        val source = AkkaHttpClientUtils.responseToSource(requestUri, response, null, false)
+        val headers = List(
+          RawHeader("grpc-status", malformed),
+          RawHeader("grpc-message", "boom"),
+          RawHeader("custom-key", "custom-value-in-header"))
+        val response =
+          Future.successful(HttpResponse(OK, headers, Strict(GrpcProtocolNative.contentType, ByteString.empty)))
 
-        val failure = source.run().failed.futureValue
-        failure shouldBe a[StatusRuntimeException]
-        failure.asInstanceOf[StatusRuntimeException].getStatus.getCode should be(Status.Code.UNKNOWN)
-        failure.asInstanceOf[StatusRuntimeException].getStatus.getDescription should include(
-          s"Malformed grpc-status: $malformed")
+        val failure = AkkaHttpClientUtils.responseToSource(requestUri, response, null, false).run().failed.futureValue
+        withClue(malformed) {
+          failure shouldBe a[StatusRuntimeException]
+          val exception = failure.asInstanceOf[StatusRuntimeException]
+          exception.getStatus.getCode should be(Status.Code.UNKNOWN)
+          exception.getStatus.getDescription should include(s"Malformed grpc-status: $malformed: boom")
+          exception.getStatus.getDescription should include("example.com")
+          exception.getTrailers.get(key) should be("custom-value-in-header")
+        }
       }
+    }
+
+    "map a malformed grpc-status in the trailers of a chunked response to UNKNOWN" in {
+      val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+      val trailer = List(RawHeader("grpc-status", "abc"), RawHeader("grpc-message", "boom"))
+      val response = Future.successful(
+        HttpResponse(
+          OK,
+          entity =
+            HttpEntity.Chunked(GrpcProtocolNative.contentType, Source.single(HttpEntity.LastChunk(trailer = trailer)))))
+
+      val failure = AkkaHttpClientUtils.responseToSource(requestUri, response, null, false).run().failed.futureValue
+      failure shouldBe a[StatusRuntimeException]
+      val exception = failure.asInstanceOf[StatusRuntimeException]
+      exception.getStatus.getCode should be(Status.Code.UNKNOWN)
+      exception.getStatus.getDescription should include("Malformed grpc-status: abc: boom")
     }
 
     "map a strict 200 response with non-0 gRPC error code with a trailer to a failed stream with trailer metadata" in {

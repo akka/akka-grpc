@@ -9,6 +9,7 @@ import akka.annotation.InternalApi
 import akka.event.LoggingAdapter
 import akka.grpc.GrpcProtocol.GrpcProtocolReader
 import akka.grpc._
+import akka.grpc.scaladsl.headers.{ Status => StatusHeader }
 import akka.http.scaladsl.model.HttpEntity.Chunk
 import akka.http.scaladsl.model.HttpEntity.Chunked
 import akka.http.scaladsl.model.HttpEntity.LastChunk
@@ -332,12 +333,9 @@ object AkkaHttpClientUtils {
 
   private def parseResponseStatus(requestUri: Uri, response: HttpResponse, trailers: Seq[HttpHeader]): Future[Unit] = {
     val allHeaders = response.headers ++ trailers
-    allHeaders.find(_.name == "grpc-status").map(_.value) match {
-      case Some("0") =>
-        Future.successful(())
-      case _ =>
-        Future.failed(mapToStatusException(requestUri, response, trailers))
-    }
+    val code = allHeaders.find(_.name == "grpc-status").flatMap(h => StatusHeader.parseCode(h.value))
+    if (code.contains(0)) Future.successful(())
+    else Future.failed(mapToStatusException(requestUri, response, trailers))
   }
 
   private def mapToStatusException(
@@ -353,11 +351,12 @@ object AkkaHttpClientUtils {
           .augmentDescription(s"When calling rpc service: ${requestUri.toString()}")
         new StatusRuntimeException(status, metadata)
       case Some(statusCode) =>
-        val description = allHeaders.find(_.name == "grpc-message").map(_.value)
-        val status = statusCode.toIntOption
-          .map(code => Status.fromCodeValue(code).withDescription(description.orNull))
-          .getOrElse(Status.UNKNOWN.withDescription(s"Malformed grpc-status: $statusCode"))
-          .augmentDescription(s"When calling rpc service: ${requestUri.toString()}")
+        val message = allHeaders.find(_.name == "grpc-message").map(_.value)
+        val status = (StatusHeader.parseCode(statusCode) match {
+          case Some(code) => Status.fromCodeValue(code).withDescription(message.orNull)
+          case None =>
+            Status.UNKNOWN.withDescription((s"Malformed grpc-status: $statusCode" :: message.toList).mkString(": "))
+        }).augmentDescription(s"When calling rpc service: ${requestUri.toString()}")
         new StatusRuntimeException(status, metadata)
     }
   }
