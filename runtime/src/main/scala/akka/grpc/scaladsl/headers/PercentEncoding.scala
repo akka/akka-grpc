@@ -79,16 +79,24 @@ private[grpc] object PercentEncoding {
 
   // Copied with slight adaptations from https://github.com/grpc/grpc-java/blob/79e75bace40cea7e4be72e7dcd1f41c3ad6ee857/api/src/main/java/io/grpc/Status.java#L626
   object Decoder {
-    private val TransferEncoding = StandardCharsets.US_ASCII
-
     def decode(value: String): String =
       if (value.indexOf('%') > -1)
-        decodeSlow(value)
+        decodeSlow(value, StandardCharsets.US_ASCII)
       else
         value
 
-    private def decodeSlow(value: String): String = {
-      val source = value.getBytes(TransferEncoding)
+    /**
+     * For a header value as read from HTTP/2, which has one char per received byte. Raw non-ASCII bytes
+     * from a peer that does not percent-encode are read as UTF-8, like grpc-java does.
+     */
+    private[grpc] def decodeWireValue(value: String): String =
+      if (value.exists(c => c == '%' || c < ' ' || c > '~'))
+        decodeSlow(value, StandardCharsets.ISO_8859_1)
+      else
+        value
+
+    private def decodeSlow(value: String, charset: java.nio.charset.Charset): String = {
+      val source = value.getBytes(charset)
       val buf = ByteBuffer.allocate(source.length)
       var i = 0
       while (i < source.length) {
