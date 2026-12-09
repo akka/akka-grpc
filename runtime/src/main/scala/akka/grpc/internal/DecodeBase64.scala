@@ -47,9 +47,12 @@ import java.nio.charset.StandardCharsets
    * unless it is at the end of the input, so decoding does not depend on how the input is split into chunks.
    */
   def decodeSegments(bytes: ByteString): ByteString = {
-    // One array, so slicing is O(1) for any number of buffers. Searching a String is much faster than
-    // ByteString.indexOf, which reads one byte at a time
-    val compact = bytes.compact
+    // Slicing a ByteString of several buffers walks the buffer list, so copy it into one array once.
+    // Searching a String is much faster than ByteString.indexOf, which reads one byte at a time
+    val compact = bytes match {
+      case rope: ByteString.ByteStrings => rope.compact
+      case single                       => single
+    }
     val text = compact.decodeString(StandardCharsets.ISO_8859_1)
     val firstPad = text.indexOf('=')
     if (firstPad < 0) compact.decodeBase64

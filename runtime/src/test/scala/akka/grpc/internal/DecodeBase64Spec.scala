@@ -148,8 +148,13 @@ class DecodeBase64Spec
       val decoded = DecodeBase64.decodeSegments(rope)
       val tookMillis = (System.nanoTime() - start) / 1000000
       decoded shouldBe ByteString("A" * segments)
-      // quadratic behavior takes tens of seconds here, linear takes well under one
-      tookMillis should be < 5000L
+      // quadratic behavior takes several seconds here (7 s measured), linear takes a few milliseconds
+      tookMillis should be < 1000L
+    }
+
+    "decode a slice of a larger array" in {
+      val input = ByteString("xxYQ==YQ==yy").slice(2, 10)
+      DecodeBase64.decodeSegments(input) shouldBe ByteString("aa")
     }
 
     "give the same result as decoding one segment at a time, for every short input" in {
