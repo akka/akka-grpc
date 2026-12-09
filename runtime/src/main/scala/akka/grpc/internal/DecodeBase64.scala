@@ -47,24 +47,26 @@ import java.nio.charset.StandardCharsets
    * unless it is at the end of the input, so decoding does not depend on how the input is split into chunks.
    */
   def decodeSegments(bytes: ByteString): ByteString = {
-    // Searching a String is much faster than ByteString.indexOf, which reads one byte at a time
-    val text = bytes.decodeString(StandardCharsets.ISO_8859_1)
+    // One array, so slicing is O(1) for any number of buffers. Searching a String is much faster than
+    // ByteString.indexOf, which reads one byte at a time
+    val compact = bytes.compact
+    val text = compact.decodeString(StandardCharsets.ISO_8859_1)
     val firstPad = text.indexOf('=')
-    if (firstPad < 0) bytes.decodeBase64
+    if (firstPad < 0) compact.decodeBase64
     else {
       val result = ByteString.newBuilder
       var from = 0
       var pad = firstPad
       while (from < text.length) {
         if (pad < 0) {
-          result ++= bytes.drop(from).decodeBase64
+          result ++= compact.drop(from).decodeBase64
           from = text.length
         } else {
           var end = pad
           while (end < text.length && text.charAt(end) == '=') end += 1
           if (!validPadding(pad - from, end - pad) || (end < text.length && (end - from) % 4 != 0))
             throw new IllegalArgumentException("Invalid base64 padding")
-          result ++= bytes.slice(from, pad).decodeBase64
+          result ++= compact.slice(from, pad).decodeBase64
           from = end
           pad = text.indexOf('=', from)
         }

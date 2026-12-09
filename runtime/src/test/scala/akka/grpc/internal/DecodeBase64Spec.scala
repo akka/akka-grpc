@@ -140,6 +140,18 @@ class DecodeBase64Spec
       assert(DecodeBase64.decodeLenient(ByteString("YWJj") ++ ByteString("ZA==")).utf8String == "abcd")
     }
 
+    "decode many padded segments in a ByteString of many buffers in linear time" in {
+      // A client can send small DATA frames that arrive as one element with a buffer per frame
+      val segments = 65536
+      val rope = (1 to segments).foldLeft(ByteString.empty)((acc, _) => acc ++ ByteString("QQ=="))
+      val start = System.nanoTime()
+      val decoded = DecodeBase64.decodeSegments(rope)
+      val tookMillis = (System.nanoTime() - start) / 1000000
+      decoded shouldBe ByteString("A" * segments)
+      // quadratic behavior takes tens of seconds here, linear takes well under one
+      tookMillis should be < 5000L
+    }
+
     "give the same result as decoding one segment at a time, for every short input" in {
       def reference(bytes: ByteString): Either[Class[_], ByteString] =
         try {
