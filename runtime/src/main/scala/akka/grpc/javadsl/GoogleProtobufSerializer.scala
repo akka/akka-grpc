@@ -21,7 +21,7 @@ class GoogleProtobufSerializer[T <: com.google.protobuf.Message](parser: Parser[
   override def serialize(t: T): ByteString =
     ByteString.fromArrayUnsafe(t.toByteArray)
   override def deserialize(bytes: ByteString): T =
-    parser.parseFrom(bytes.toArray)
+    parser.parseFrom(bytes.toArrayUnsafe())
   override def deserialize(data: InputStream): T =
     parser.parseFrom(data)
 }

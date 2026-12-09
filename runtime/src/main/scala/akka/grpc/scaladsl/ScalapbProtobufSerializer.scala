@@ -18,7 +18,7 @@ class ScalapbProtobufSerializer[T <: GeneratedMessage](companion: GeneratedMessa
   override def serialize(t: T): ByteString =
     ByteString.fromArrayUnsafe(t.toByteArray)
   override def deserialize(bytes: ByteString): T =
-    companion.parseFrom(CodedInputStream.newInstance(bytes.asByteBuffer))
+    companion.parseFrom(CodedInputStream.newInstance(bytes.toArrayUnsafe()))
   override def deserialize(data: InputStream): T =
     companion.parseFrom(data)
 }
