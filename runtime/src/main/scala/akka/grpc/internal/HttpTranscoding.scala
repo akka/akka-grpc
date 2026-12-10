@@ -58,7 +58,7 @@ import java.lang.{
 }
 import java.net.URLDecoder
 import scala.annotation.tailrec
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 import scala.concurrent.{ ExecutionContext, Future }
 import scala.util.control.NonFatal
 import scala.util.{ Failure, Success }
@@ -919,7 +919,7 @@ private[grpc] object HttpTranscoding {
         }
       }
 
-      implicit def appendList1[T1]: AppendOne.Aux[Tuple1[List[T1]], List[T1], Tuple1[List[T1]]] =
+      implicit def appendList1[T1]: AppendOne[Tuple1[List[T1]], List[T1]] { type Out = Tuple1[List[T1]] } =
         new AppendOne[Tuple1[List[T1]], List[T1]] {
           type Out = Tuple1[List[T1]]
 
@@ -978,10 +978,9 @@ private[grpc] object HttpTranscoding {
             found += fieldPath.fields
             TemplateVariable(
               fieldPath.fields,
-              segments.exists(_ match {
-                case (_: MultiSegmentMatcher.type) :: _ | _ :: _ :: _ => true
-                case _                                                => false
-              }))
+              segments.exists { segs =>
+                segs.headOption.exists(_.isInstanceOf[MultiSegmentMatcher.type]) || segs.sizeIs > 1
+              })
         }
       }
     }

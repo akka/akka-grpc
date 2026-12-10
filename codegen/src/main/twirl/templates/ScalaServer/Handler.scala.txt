@@ -101,7 +101,7 @@ object @{serviceName}Handler {
     def withHttpTranscoding(implementation: @serviceName)(implicit system: ClassicActorSystemProvider): model.HttpRequest => scala.concurrent.Future[model.HttpResponse] = {
       val grpcHandler = @{serviceName}Handler.partial(implementation)
       val httpHandler = @{serviceName}Handler.partialHttpTranscoding(grpcHandler)
-      akka.grpc.scaladsl.ServiceHandler.concatOrNotFound(httpHandler, grpcHandler)
+      akka.grpc.scaladsl.ServiceHandler.concatOrNotFound(system, httpHandler, grpcHandler)
      }
 
 @if(serviceName != "ServerReflection") {

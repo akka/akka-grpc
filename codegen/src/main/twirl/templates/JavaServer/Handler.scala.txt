@@ -112,6 +112,7 @@ public class @{serviceName}HandlerFactory {
       Function<akka.http.javadsl.model.HttpRequest, CompletionStage<akka.http.javadsl.model.HttpResponse>> grpcHandler = @{serviceName}HandlerFactory.create(implementation, system);
       Materializer mat = akka.stream.SystemMaterializer.get(system).materializer();
       return akka.grpc.javadsl.ServiceHandler.concatOrNotFound(
+          system,
           @{serviceName}HandlerFactory.partialHttpTranscoding(grpcHandler, mat, system),
           grpcHandler);
     }

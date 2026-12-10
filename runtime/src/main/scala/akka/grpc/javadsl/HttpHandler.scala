@@ -21,7 +21,7 @@ import scala.concurrent.{ ExecutionContext, ExecutionContextExecutor, Future }
 import scala.util.Success
 
 object HttpHandler {
-  import scala.compat.java8.FutureConverters._
+  import scala.jdk.FutureConverters._
 
   private def adaptJFunction(f: JFunction[jm.HttpRequest, CompletionStage[jm.HttpResponse]])(
       implicit ec: ExecutionContext): PartialFunction[sm.HttpRequest, Future[sm.HttpResponse]] = {
