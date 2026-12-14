@@ -34,6 +34,8 @@ object Dependencies {
     val googleProtobuf = "3.25.9" // checked synced by VersionSyncCheckPlugin
     val googleApi = "2.64.1"
     val guava = "33.8.0"
+    // grpc brings in an older version than guava needs, which fails Maven's RequireUpperBoundDeps
+    val errorProne = "2.52.0"
 
     val scalaTest = "3.2.12"
 
@@ -60,6 +62,8 @@ object Dependencies {
 
     // grpc only brings in guava 33.6.0, which has known vulnerabilities, and the -android flavor
     val guava = "com.google.guava" % "guava" % s"${Versions.guava}-jre"
+
+    val errorProneAnnotations = "com.google.errorprone" % "error_prone_annotations" % Versions.errorProne
 
     // Excluding grpc-alts works around a complex resolution bug
     // Details are in https://github.com/akka/akka-grpc/pull/469
@@ -110,6 +114,7 @@ object Dependencies {
     Protobuf.protobufJava, // or else scalapb pulls older version in transitively
     Compile.grpcProtobuf,
     Compile.guava,
+    Compile.errorProneAnnotations,
     Test.scalaTest)
 
   val runtime = Seq(
@@ -123,6 +128,7 @@ object Dependencies {
       Compile.grpcStub % "provided", // comes from the generators
       Compile.grpcNettyShaded,
       Compile.guava,
+      Compile.errorProneAnnotations,
       Compile.akkaStream,
       Compile.akkaHttpCore,
       Compile.akkaHttp,
