@@ -26,12 +26,12 @@ object Dependencies {
     val akkaHttp = "10.7.3"
     val akkaHttpBinary = VersionNumber(akkaHttp).numbers match { case Seq(major, minor, _*) => s"$major.$minor" }
 
-    val grpc = "1.82.0" // checked synced by VersionSyncCheckPlugin
+    val grpc = "1.86.0" // checked synced by VersionSyncCheckPlugin
 
     // Even referenced explicitly in the sbt-plugin's sbt-tests
     // If changing this, remember to update protoc plugin version to align in
     // maven-plugin/src/main/maven/plugin.xml and akka.grpc.sbt.AkkaGrpcPlugin
-    val googleProtobuf = "4.35.0" // checked synced by VersionSyncCheckPlugin
+    val googleProtobuf = "4.37.0" // checked synced by VersionSyncCheckPlugin
     val googleApi = "2.58.0"
 
     val scalaTest = "3.2.12"

@@ -1,7 +1,7 @@
 // for sbt-paradox-akka
 enablePlugins(BuildInfoPlugin)
 
-val sbtProtocV = "1.0.8"
+val sbtProtocV = "1.1.0"
 
 buildInfoKeys := Seq[BuildInfoKey]("sbtProtocVersion" -> sbtProtocV)
 
@@ -31,4 +31,4 @@ libraryDependencies += "org.eclipse.jgit" % "org.eclipse.jgit" % "5.13.3.2024011
 // scripted testing
 libraryDependencies += "org.scala-sbt" %% "scripted-plugin" % sbtVersion.value
 
-libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.6"
+libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0"
