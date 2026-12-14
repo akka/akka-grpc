@@ -45,6 +45,7 @@ lazy val codegen = Project(id = akkaGrpcCodegenId, base = file("codegen"))
     buildInfoKeys += "akkaHttpVersion" -> Dependencies.Versions.akkaHttp,
     buildInfoKeys += "grpcVersion" -> Dependencies.Versions.grpc,
     buildInfoKeys += "googleProtobufVersion" -> Dependencies.Versions.googleProtobuf,
+    buildInfoKeys += "protocVersion" -> Dependencies.Versions.protoc,
     buildInfoPackage := "akka.grpc.gen",
     (Compile / assembly / artifact) := {
       val art = (Compile / assembly / artifact).value
@@ -71,7 +72,7 @@ lazy val runtime = Project(id = akkaGrpcRuntimeName, base = file("runtime"))
     AutomaticModuleName.settings("akka.grpc.runtime"),
     ReflectiveCodeGen.generatedLanguages := Seq("Scala"),
     ReflectiveCodeGen.extraGenerators := Seq("ScalaMarshallersCodeGenerator"),
-    PB.protocVersion := Dependencies.Versions.googleProtobuf,
+    PB.protocVersion := Dependencies.Versions.protoc,
     Test / PB.targets += (scalapb.gen() -> (Test / sourceManaged).value))
   .enablePlugins(akka.grpc.build.ReflectiveCodeGen)
   .enablePlugins(ReproducibleBuildsPlugin)
@@ -165,7 +166,7 @@ lazy val interopTests = Project(id = "akka-grpc-interop-tests", base = file("int
     PB.generate / excludeFilter := new SimpleFileFilter((f: File) =>
       f.getAbsolutePath.endsWith("google/protobuf/descriptor.proto") ||
       f.getParent.contains("envoy")),
-    PB.protocVersion := Dependencies.Versions.googleProtobuf,
+    PB.protocVersion := Dependencies.Versions.protoc,
     // This project should use 'publish/skip := true', but we need
     // to be able to `publishLocal` to run the interop tests as an
     // sbt scripted test. At least skip scaladoc generation though.
@@ -281,7 +282,7 @@ lazy val pluginTesterJava = Project(id = "akka-grpc-plugin-tester-java", base = 
   .settings(
     (publish / skip) := true,
     fork := true,
-    PB.protocVersion := Dependencies.Versions.googleProtobuf,
+    PB.protocVersion := Dependencies.Versions.protoc,
     ReflectiveCodeGen.generatedLanguages := Seq("Java"),
     crossScalaVersions := Dependencies.Versions.CrossScalaForLib,
     scalaVersion := Dependencies.Versions.CrossScalaForLib.head,
@@ -299,7 +300,7 @@ lazy val pluginTesterSdkHandler =
     .settings(
       (publish / skip) := true,
       fork := true,
-      PB.protocVersion := Dependencies.Versions.googleProtobuf,
+      PB.protocVersion := Dependencies.Versions.protoc,
       ReflectiveCodeGen.generatedLanguages := Seq("Java"),
       crossScalaVersions := Dependencies.Versions.CrossScalaForLib,
       scalaVersion := Dependencies.Versions.CrossScalaForLib.head,

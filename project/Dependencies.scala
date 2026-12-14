@@ -28,10 +28,15 @@ object Dependencies {
 
     val grpc = "1.86.0" // checked synced by VersionSyncCheckPlugin
 
-    // Even referenced explicitly in the sbt-plugin's sbt-tests
-    // If changing this, remember to update protoc plugin version to align in
-    // maven-plugin/src/main/maven/plugin.xml and akka.grpc.sbt.AkkaGrpcPlugin
-    val googleProtobuf = "4.37.0" // checked synced by VersionSyncCheckPlugin
+    // protobuf-java runtime version, even referenced explicitly in the sbt-plugin's sbt-tests
+    val googleProtobuf = "4.37.0"
+    // The protoc release used for code generation, may lag behind the protobuf-java runtime above
+    // (gencode from an older protoc is supported by a newer runtime, not the other way around).
+    // Kept at 36.x: Java gencode from protoc 37 references `InternalDescriptors` of every imported
+    // file, which precompiled dependencies such as proto-google-common-protos do not have yet.
+    // If changing this, remember to update the protoc version to align in
+    // maven-plugin/src/main/maven/plugin.xml and the gradle plugin (AkkaGrpcPluginExtension)
+    val protoc = "4.36.2" // checked synced by VersionSyncCheckPlugin
     val googleApi = "2.58.0"
 
     val scalaTest = "3.2.12"

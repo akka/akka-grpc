@@ -118,7 +118,7 @@ object AkkaGrpcPlugin extends AutoPlugin {
         checkProtocVersion((Test / PB.protocExecutable).value, (Test / PB.protocVersion).value, streams.value.log)
         (Test / PB.recompile).value
       },
-      PB.protocVersion := BuildInfo.googleProtobufVersion)
+      PB.protocVersion := BuildInfo.protocVersion)
 
   def configSettings(config: Configuration): Seq[Setting[_]] =
     inConfig(config)(
