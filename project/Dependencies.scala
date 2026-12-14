@@ -11,8 +11,8 @@ object Dependencies {
 
   object Versions {
     val scala212 = "2.12.20"
-    val scala213 = "2.13.17"
-    val scala3 = "3.3.7"
+    val scala213 = "2.13.18"
+    val scala3 = "3.3.8"
 
     // the order in the list is important because the head will be considered the default.
     val CrossScalaForLib = Seq(scala213, scala3)
@@ -26,17 +26,22 @@ object Dependencies {
     val akkaHttp = "10.7.3"
     val akkaHttpBinary = VersionNumber(akkaHttp).numbers match { case Seq(major, minor, _*) => s"$major.$minor" }
 
-    val grpc = "1.79.0" // checked synced by VersionSyncCheckPlugin
+    val grpc = "1.86.0" // checked synced by VersionSyncCheckPlugin
 
-    // Even referenced explicitly in the sbt-plugin's sbt-tests
-    // If changing this, remember to update protoc plugin version to align in
-    // maven-plugin/src/main/maven/plugin.xml and akka.grpc.sbt.AkkaGrpcPlugin
-    val googleProtobuf = "4.34.0" // checked synced by VersionSyncCheckPlugin
+    // protobuf-java runtime version, even referenced explicitly in the sbt-plugin's sbt-tests
+    val googleProtobuf = "4.37.0"
+    // The protoc release used for code generation, may lag behind the protobuf-java runtime above
+    // (gencode from an older protoc is supported by a newer runtime, not the other way around).
+    // Kept at 36.x: Java gencode from protoc 37 references `InternalDescriptors` of every imported
+    // file, which precompiled dependencies such as proto-google-common-protos do not have yet.
+    // If changing this, remember to update the protoc version to align in
+    // maven-plugin/src/main/maven/plugin.xml and the gradle plugin (AkkaGrpcPluginExtension)
+    val protoc = "4.36.2" // checked synced by VersionSyncCheckPlugin
     val googleApi = "2.58.0"
 
     val scalaTest = "3.2.12"
 
-    val maven = "3.9.10"
+    val maven = "3.9.16"
   }
 
   object Compile {
@@ -66,7 +71,6 @@ object Dependencies {
     val slf4jApi = "org.slf4j" % "slf4j-api" % "2.0.17"
     val mavenPluginApi = "org.apache.maven" % "maven-plugin-api" % Versions.maven // Apache v2
     val mavenCore = "org.apache.maven" % "maven-core" % Versions.maven // Apache v2
-    val protocJar = "com.github.os72" % "protoc-jar" % "3.11.4"
 
     val plexusBuildApi = "org.sonatype.plexus" % "plexus-build-api" % "0.0.7" % "optional" // Apache v2
   }
@@ -124,13 +128,8 @@ object Dependencies {
     Test.scalaTest,
     Test.scalaTestPlusJunit)
 
-  val mavenPlugin = l ++= Seq(
-    Compile.slf4jApi,
-    Compile.mavenPluginApi,
-    Compile.mavenCore,
-    Compile.protocJar,
-    Compile.plexusBuildApi,
-    Test.scalaTest)
+  val mavenPlugin =
+    l ++= Seq(Compile.slf4jApi, Compile.mavenPluginApi, Compile.mavenCore, Compile.plexusBuildApi, Test.scalaTest)
 
   val sbtPlugin = Seq(
     l ++= Seq(Compile.scalapbCompilerPlugin),

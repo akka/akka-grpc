@@ -39,8 +39,8 @@ object VersionSyncCheckPlugin extends AutoPlugin {
         Paths.get("samples/akka-grpc-quickstart-scala/build.sbt"),
         Paths.get("samples/akka-grpc-quickstart-scala/pom.xml"))).value,
     googleProtobufVersionSyncCheck := versionSyncCheckImpl(
-      "Google Protobuf",
-      Dependencies.Versions.googleProtobuf,
+      "protoc",
+      Dependencies.Versions.protoc,
       raw"""(?i)protoc_?version.*= ?"-?v?(\d+\.\d+\.\d+)"""".r.unanchored,
       Seq(
         Paths.get("maven-plugin/src/main/maven/plugin.xml"),
