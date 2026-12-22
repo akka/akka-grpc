@@ -101,7 +101,8 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       if (backend == "netty") failures shouldBe empty
       else {
         failures.map(statusCode).distinct shouldBe Seq(Status.Code.RESOURCE_EXHAUSTED)
-        (calls.size - failures.size) should be >= 4242
+        // the queue, the server's streams and a few calls in between
+        (calls.size - failures.size) should (be >= 4242 and be <= 4600)
       }
     }
 
