@@ -30,6 +30,7 @@ import akka.stream.scaladsl.Source
 import akka.stream.FlowShape
 import akka.stream.KillSwitches
 import akka.stream.Materializer
+import akka.stream.QueueCompletionResult
 import akka.stream.QueueOfferResult
 import akka.util.ByteString
 import akka.Done
@@ -167,7 +168,9 @@ object AkkaHttpClientUtils {
         Future.failed(cause)
       }
 
-      queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))) match {
+      // without the lock an offer racing complete() can report Enqueued for a call that is never sent nor failed
+      val offered = queue.synchronized(queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))))
+      offered match {
         case QueueOfferResult.Enqueued =>
           p.future.recover {
             case ex: RuntimeException if ex.getMessage.contains("Connection failed") =>
@@ -181,9 +184,8 @@ object AkkaHttpClientUtils {
             new GrpcServiceException(
               Status.RESOURCE_EXHAUSTED.withDescription(
                 s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)")))
-        case QueueOfferResult.QueueClosed =>
+        case _: QueueCompletionResult => // closed, or the stream has stopped
           reject(new GrpcServiceException(Status.UNAVAILABLE.withDescription("The client is closed")))
-        case QueueOfferResult.Failure(cause) => reject(cause)
       }
     }
 
@@ -195,9 +197,11 @@ object AkkaHttpClientUtils {
 
     new InternalChannel() {
       override def shutdown(): Unit =
-        try queue.complete()
-        catch {
-          case _: IllegalStateException => // already closed, or the stream has stopped
+        queue.synchronized {
+          try queue.complete()
+          catch {
+            case _: IllegalStateException => // already closed, or the stream has stopped
+          }
         }
 
       override def done: Future[Done] = doneFuture

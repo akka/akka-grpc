@@ -33,9 +33,13 @@ class ConcurrentCallsBurstSpecNetty extends ConcurrentCallsBurstSpec("netty")
 class ConcurrentCallsBurstSpecAkkaHttp extends ConcurrentCallsBurstSpec("akka-http")
 
 abstract class ConcurrentCallsBurstSpec(backend: String)
-    extends TestKit(ActorSystem(
-      s"ConcurrentCallsBurstSpec-$backend",
-      ConfigFactory.parseString(s"""akka.grpc.client."*".backend = "$backend" """).withFallback(ConfigFactory.load())))
+    extends TestKit(
+      ActorSystem(
+        s"ConcurrentCallsBurstSpec-$backend",
+        ConfigFactory
+          .parseString(s"""akka.grpc.client."*".backend = "$backend"
+                         akka.http.server.http2.max-concurrent-streams = 256""")
+          .withFallback(ConfigFactory.load())))
     with AnyWordSpecLike
     with Matchers
     with ScalaFutures
@@ -45,7 +49,7 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
   implicit override val patienceConfig: PatienceConfig = PatienceConfig(15.seconds, Span(50, Millis))
   import system.dispatcher
 
-  // more than the akka-http backend queues (4242) plus the concurrent streams that the server allows (256)
+  // more than the akka-http backend queues (4242) plus the concurrent streams that the server allows
   private val numberOfCalls = 6000
 
   override protected def afterAll(): Unit = TestKit.shutdownActorSystem(system)
