@@ -4,11 +4,14 @@
 
 package akka.grpc.scaladsl
 
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.Future
 import scala.concurrent.Promise
 import scala.concurrent.duration._
+import scala.jdk.CollectionConverters._
 
 import akka.Done
 import akka.NotUsed
@@ -75,6 +78,8 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       client.sayHello(HelloRequest("first")).futureValue
 
       val calls = Vector.fill(numberOfCalls)(client.sayHello(HelloRequest("burst")))
+      // the akka-http backend rejects asynchronously, wait until it has dealt with about all the calls
+      if (backend == "akka-http") eventually(calls.count(_.isCompleted) should be >= numberOfCalls - 4600)
       whileUnanswered(client, () => unanswered.get)
       release.success(Done)
       test(client, calls)
@@ -142,6 +147,62 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       val failure = client.sayHello(HelloRequest("late")).failed.futureValue
       if (backend == "akka-http") statusCode(failure) shouldBe Status.Code.UNAVAILABLE
       client.close().futureValue
+    }
+
+    if (backend == "akka-http") {
+      "fail new calls while earlier calls still wait to be sent" in {
+        // nothing listens on the port, so the first calls stay queued and the client does not finish closing
+        val client = GreeterServiceClient(GrpcClientSettings.connectToServiceAt("127.0.0.1", 1).withTls(false))
+        Vector.fill(10)(client.sayHello(HelloRequest("waiting")))
+        client.close()
+        statusCode(client.sayHello(HelloRequest("late")).failed.futureValue) shouldBe Status.Code.UNAVAILABLE
+      }
+    }
+  }
+}
+
+class ConcurrentCallerThreadsSpec
+    extends TestKit(
+      ActorSystem(
+        "ConcurrentCallerThreadsSpec",
+        ConfigFactory
+          .parseString("""akka.grpc.client."*".backend = "akka-http"
+                          akka.http.server.http2.max-concurrent-streams = 100000""")
+          .withFallback(ConfigFactory.load())))
+    with AnyWordSpecLike
+    with Matchers
+    with ScalaFutures
+    with BeforeAndAfterAll {
+
+  implicit override val patienceConfig: PatienceConfig = PatienceConfig(30.seconds, Span(50, Millis))
+  import system.dispatcher
+
+  override protected def afterAll(): Unit = TestKit.shutdownActorSystem(system)
+
+  "Calls from many threads - akka-http" should {
+    "not be rejected while the server has free streams" in {
+      val binding =
+        Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(new CountingGreeterServiceImpl)).futureValue
+      val client = GreeterServiceClient(
+        GrpcClientSettings.connectToServiceAt("127.0.0.1", binding.localAddress.getPort).withTls(false))
+      try {
+        client.sayHello(HelloRequest("first")).futureValue
+
+        val calls = new ConcurrentLinkedQueue[Future[HelloReply]]
+        val start = new CountDownLatch(1)
+        val threads = Vector.fill(16)(new Thread(() => {
+          start.await()
+          (1 to 2000).foreach(_ => calls.add(client.sayHello(HelloRequest("burst"))))
+        }))
+        threads.foreach(_.start())
+        start.countDown()
+        threads.foreach(_.join())
+
+        Future.sequence(calls.asScala.toVector).futureValue.size shouldBe 32000
+      } finally {
+        client.close()
+        binding.terminate(1.second).futureValue
+      }
     }
   }
 }

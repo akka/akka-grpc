@@ -30,7 +30,7 @@ import akka.stream.scaladsl.Source
 import akka.stream.FlowShape
 import akka.stream.KillSwitches
 import akka.stream.Materializer
-import akka.stream.QueueCompletionResult
+import akka.stream.OverflowStrategy
 import akka.stream.QueueOfferResult
 import akka.util.ByteString
 import akka.Done
@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
+import scala.annotation.nowarn
 import scala.collection.immutable
 import scala.jdk.FutureConverters.FutureOps
 import scala.concurrent.duration._
@@ -149,9 +150,11 @@ object AkkaHttpClientUtils {
     }
 
     val maxQueuedRequests = 4242
+    // Not Source.queue(size), which also counts the calls that the stream has not yet had a chance to take,
+    // and so rejects a burst from several threads although the server has free streams
     val (queue, doneFuture) =
       Source
-        .queue[HttpRequest](maxQueuedRequests)
+        .queue[HttpRequest](maxQueuedRequests, OverflowStrategy.dropNew: @nowarn("msg=deprecated"))
         .via(cancelFailed)
         .via(http2client)
         .toMat(Sink.foreach { res =>
@@ -159,19 +162,21 @@ object AkkaHttpClientUtils {
         })(Keep.both)
         .run()
 
+    @volatile var closing = false
+
     def singleRequest(request: HttpRequest): Future[HttpResponse] = {
       val p = Promise[HttpResponse]()
 
-      def reject(cause: Throwable): Future[HttpResponse] = {
+      def reject(status: Status): Future[HttpResponse] = {
         // not discardBytes(), which would consume a request stream that may never complete
         request.entity.dataBytes.runWith(Sink.cancelled)
-        Future.failed(cause)
+        Future.failed(new GrpcServiceException(status))
       }
 
-      // without the lock an offer racing complete() can report Enqueued for a call that is never sent nor failed
-      val offered = queue.synchronized(queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))))
-      offered match {
-        case QueueOfferResult.Enqueued =>
+      def closedStatus = Status.UNAVAILABLE.withDescription("The client is closed")
+
+      queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))).transformWith {
+        case Success(QueueOfferResult.Enqueued) =>
           p.future.recover {
             case ex: RuntimeException if ex.getMessage.contains("Connection failed") =>
               throw new GrpcServiceException(
@@ -179,13 +184,13 @@ object AkkaHttpClientUtils {
                   .withCause(ex)
                   .withDescription(s"Connection to ${settings.serviceName}:${settings.defaultPort} failed"))
           }
-        case QueueOfferResult.Dropped =>
+        // a closing queue also drops, so check for that first
+        case Success(QueueOfferResult.Dropped) if !closing =>
           reject(
-            new GrpcServiceException(
-              Status.RESOURCE_EXHAUSTED.withDescription(
-                s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)")))
-        case _: QueueCompletionResult => // closed, or the stream has stopped
-          reject(new GrpcServiceException(Status.UNAVAILABLE.withDescription("The client is closed")))
+            Status.RESOURCE_EXHAUSTED.withDescription(
+              s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)"))
+        case Success(_)     => reject(closedStatus)
+        case Failure(cause) => reject(closedStatus.withCause(cause))
       }
     }
 
@@ -196,13 +201,10 @@ object AkkaHttpClientUtils {
       descriptor.getResponseMarshaller.asInstanceOf[WithProtobufSerializer[O]].protobufSerializer
 
     new InternalChannel() {
-      override def shutdown(): Unit =
-        queue.synchronized {
-          try queue.complete()
-          catch {
-            case _: IllegalStateException => // already closed, or the stream has stopped
-          }
-        }
+      override def shutdown(): Unit = {
+        closing = true
+        queue.complete()
+      }
 
       override def done: Future[Done] = doneFuture
 
