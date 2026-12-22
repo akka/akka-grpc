@@ -147,9 +147,10 @@ object AkkaHttpClientUtils {
       })
     }
 
+    val maxQueuedRequests = 4242
     val (queue, doneFuture) =
       Source
-        .queue[HttpRequest](4242)
+        .queue[HttpRequest](maxQueuedRequests)
         .via(cancelFailed)
         .via(http2client)
         .toMat(Sink.foreach { res =>
@@ -176,8 +177,10 @@ object AkkaHttpClientUtils {
                   .withDescription(s"Connection to ${settings.serviceName}:${settings.defaultPort} failed"))
           }
         case QueueOfferResult.Dropped =>
-          reject(new GrpcServiceException(
-            Status.RESOURCE_EXHAUSTED.withDescription(s"Too many calls waiting to be sent to ${settings.serviceName}")))
+          reject(
+            new GrpcServiceException(
+              Status.RESOURCE_EXHAUSTED.withDescription(
+                s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)")))
         case QueueOfferResult.QueueClosed =>
           reject(new GrpcServiceException(Status.UNAVAILABLE.withDescription("The client is closed")))
         case QueueOfferResult.Failure(cause) => reject(cause)

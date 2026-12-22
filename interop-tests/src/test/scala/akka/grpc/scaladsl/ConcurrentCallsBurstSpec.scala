@@ -4,11 +4,11 @@
 
 package akka.grpc.scaladsl
 
-import scala.concurrent.Await
+import java.util.concurrent.atomic.AtomicInteger
+
 import scala.concurrent.Future
 import scala.concurrent.Promise
 import scala.concurrent.duration._
-import scala.util.Try
 
 import akka.Done
 import akka.NotUsed
@@ -53,11 +53,15 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
   /** Starts more calls than the client can queue, while the server answers none of them, and then lets the server answer. */
   private def withBurst(
       test: (GreeterServiceClient, Seq[Future[HelloReply]]) => Unit,
-      whileUnanswered: GreeterServiceClient => Unit = _ => ()): Unit = {
+      whileUnanswered: (GreeterServiceClient, () => Int) => Unit = (_, _) => ()): Unit = {
+    val unanswered = new AtomicInteger
     val release = Promise[Done]()
     val service = new CountingGreeterServiceImpl {
       override def sayHello(in: HelloRequest): Future[HelloReply] =
-        if (in.name == "burst") release.future.flatMap(_ => super.sayHello(in)) else super.sayHello(in)
+        if (in.name == "burst") {
+          unanswered.incrementAndGet()
+          release.future.flatMap(_ => super.sayHello(in))
+        } else super.sayHello(in)
     }
     val binding = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service)).futureValue
     val client = GreeterServiceClient(
@@ -67,9 +71,7 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       client.sayHello(HelloRequest("first")).futureValue
 
       val calls = Vector.fill(numberOfCalls)(client.sayHello(HelloRequest("burst")))
-      // a call can only complete here if the client gives up on it
-      Try(Await.ready(Future.firstCompletedOf(calls), 3.seconds))
-      whileUnanswered(client)
+      whileUnanswered(client, () => unanswered.get)
       release.success(Done)
       test(client, calls)
     } finally {
@@ -116,8 +118,12 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
           }
         withBurst(
           (_, _) => (),
-          whileUnanswered = client => {
-            statusCode(client.itKeepsTalking(requests).failed.futureValue) shouldBe Status.Code.RESOURCE_EXHAUSTED
+          whileUnanswered = (client, unanswered) => {
+            // once all streams are in use the client takes no more calls from the queue, so it can be filled up again
+            eventually(unanswered() shouldBe 256)
+            Vector.fill(1000)(client.sayHello(HelloRequest("burst")))
+            // the responses are never run, so nothing but the rejection can stop the request stream
+            client.streamHellos(requests)
             terminated.future.futureValue shouldBe Done
           })
       }
