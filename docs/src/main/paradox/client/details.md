@@ -59,6 +59,9 @@ You can find some more details about the Netty channel behavior in [the grpc con
 
 The Akka HTTP backed client always connects eagerly.
 
+The Akka HTTP backed client queues up to 4242 calls that wait to be sent, for example while the server is unreachable.
+When the queue is full, new calls fail with status `RESOURCE_EXHAUSTED`.
+
 ## Maximum message size
 
 Inbound messages larger than `max-inbound-message-size` (default 16 MiB) fail the call. Set it in the client
