@@ -18,6 +18,7 @@ import akka.NotUsed
 import akka.actor.ActorSystem
 import akka.grpc.GrpcClientSettings
 import akka.http.scaladsl.Http
+import akka.stream.StreamDetachedException
 import akka.stream.scaladsl.Source
 import akka.testkit.TestKit
 import com.typesafe.config.ConfigFactory
@@ -60,7 +61,7 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
   /** Starts more calls than the client can queue, while the server answers none of them, and then lets the server answer. */
   private def withBurst(
       test: (GreeterServiceClient, Seq[Future[HelloReply]]) => Unit,
-      whileUnanswered: (GreeterServiceClient, () => Int) => Unit = (_, _) => ()): Unit = {
+      whileUnanswered: GreeterServiceClient => Unit = _ => ()): Unit = {
     val unanswered = new AtomicInteger
     val release = Promise[Done]()
     val service = new CountingGreeterServiceImpl {
@@ -77,10 +78,13 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       // once this is answered the client knows how many concurrent streams the server allows
       client.sayHello(HelloRequest("first")).futureValue
 
-      val calls = Vector.fill(numberOfCalls)(client.sayHello(HelloRequest("burst")))
+      // with all of the server's streams in use first, the client can only queue the rest
+      val inProgress = Vector.fill(256)(client.sayHello(HelloRequest("burst")))
+      eventually(unanswered.get shouldBe 256)
+      val calls = inProgress ++ Vector.fill(numberOfCalls - 256)(client.sayHello(HelloRequest("burst")))
       // the akka-http backend rejects asynchronously, wait until it has dealt with about all the calls
       if (backend == "akka-http") eventually(calls.count(_.isCompleted) should be >= numberOfCalls - 4600)
-      whileUnanswered(client, () => unanswered.get)
+      whileUnanswered(client)
       release.success(Done)
       test(client, calls)
     } finally {
@@ -107,7 +111,7 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       else {
         failures.map(statusCode).distinct shouldBe Seq(Status.Code.RESOURCE_EXHAUSTED)
         // the queue, the server's streams and a few calls in between
-        (calls.size - failures.size) should (be >= 4242 and be <= 4600)
+        (calls.size - failures.size) should (be >= 4242 + 256 and be <= 4600)
       }
     }
 
@@ -128,10 +132,7 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
           }
         withBurst(
           (_, _) => (),
-          whileUnanswered = (client, unanswered) => {
-            // once all streams are in use the client takes no more calls from the queue, so it can be filled up again
-            eventually(unanswered() shouldBe 256)
-            Vector.fill(1000)(client.sayHello(HelloRequest("burst")))
+          whileUnanswered = client => {
             // the responses are never run, so nothing but the rejection can stop the request stream
             client.streamHellos(requests)
             terminated.future.futureValue shouldBe Done
@@ -145,7 +146,9 @@ abstract class ConcurrentCallsBurstSpec(backend: String)
       val client = GreeterServiceClient(GrpcClientSettings.connectToServiceAt("127.0.0.1", 1).withTls(false))
       client.close().futureValue
       val failure = client.sayHello(HelloRequest("late")).failed.futureValue
-      if (backend == "akka-http") statusCode(failure) shouldBe Status.Code.UNAVAILABLE
+      statusCode(failure) shouldBe Status.Code.UNAVAILABLE
+      if (backend == "akka-http")
+        failure.asInstanceOf[StatusRuntimeException].getStatus.getCause shouldBe a[StreamDetachedException]
       client.close().futureValue
     }
 
