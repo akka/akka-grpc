@@ -14,6 +14,7 @@ import akka.http.scaladsl.model.HttpEntity.Strict
 import akka.http.scaladsl.model.StatusCodes._
 import akka.http.scaladsl.model.headers.RawHeader
 import akka.stream.scaladsl.Source
+import akka.stream.testkit.scaladsl.TestSink
 import akka.testkit.TestKit
 import akka.util.ByteString
 import io.grpc.{ Metadata, Status, StatusRuntimeException }
@@ -35,6 +36,11 @@ class AkkaHttpClientUtilsSpec
   implicit val ec: ExecutionContext = system.dispatcher
   implicit val patience: PatienceConfig =
     PatienceConfig(5.seconds, Span(100, org.scalatest.time.Millis))
+
+  private val bytesDeserializer = new akka.grpc.ProtobufSerializer[ByteString] {
+    override def serialize(t: ByteString): ByteString = t
+    override def deserialize(bytes: ByteString): ByteString = bytes
+  }
 
   "The conversion from HttpResponse to Source" should {
     "read the response entity when the response encoding is not supported" in {
@@ -64,14 +70,52 @@ class AkkaHttpClientUtilsSpec
             GrpcProtocolNative.contentType,
             Source(
               List(HttpEntity.Chunk(frame), HttpEntity.LastChunk(trailer = List(RawHeader("grpc-status", "0"))))))))
-      val deserializer = new akka.grpc.ProtobufSerializer[ByteString] {
-        override def serialize(t: ByteString): ByteString = t
-        override def deserialize(bytes: ByteString): ByteString = bytes
-      }
 
       val failure =
-        AkkaHttpClientUtils.responseToSource(requestUri, response, deserializer, false, 100).run().failed.futureValue
+        AkkaHttpClientUtils
+          .responseToSource(requestUri, response, bytesDeserializer, false, 100)
+          .run()
+          .failed
+          .futureValue
       failure.asInstanceOf[io.grpc.StatusRuntimeException].getStatus.getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+    }
+
+    "fail a response entity that is cut off with UNAVAILABLE" in {
+      val requestUri = Uri("https://example.com/GuestExeSample/GrpcHello")
+      val frame = AbstractGrpcProtocol.encodeFrameData(ByteString("message"), false, false)
+      val cause = new RuntimeException("cut off")
+
+      def expectCutOff(received: List[ByteString], streamingResponse: Boolean): Unit = {
+        // not concat with a failed source, which would fail before the data is read
+        val chunks =
+          Source(received.map(Right(_)) :+ Left(cause)).map(data => HttpEntity.Chunk(data.fold(throw _, identity)))
+        val response =
+          Future.successful(HttpResponse(OK, entity = HttpEntity.Chunked(GrpcProtocolNative.contentType, chunks)))
+        val probe = AkkaHttpClientUtils
+          .responseToSource(requestUri, response, bytesDeserializer, streamingResponse)
+          .runWith(TestSink[ByteString]())
+        probe.request(10)
+
+        withClue(s"received $received, streaming $streamingResponse") {
+          if (received.contains(frame)) probe.expectNext(ByteString("message"))
+          val failure = probe.expectError()
+          failure shouldBe a[StatusRuntimeException]
+          val status = failure.asInstanceOf[StatusRuntimeException].getStatus
+          status.getCode shouldBe Status.Code.UNAVAILABLE
+          status.getCause shouldBe cause
+          status.getDescription should include("The response was not completed")
+          status.getDescription should include("example.com")
+        }
+      }
+
+      val nothing = Nil
+      val partOfMessage = List(frame.take(3))
+      Seq(true, false).foreach { streamingResponse =>
+        expectCutOff(nothing, streamingResponse)
+        expectCutOff(partOfMessage, streamingResponse)
+      }
+      // only streaming: a unary call succeeds once it has the message, without waiting for the status
+      expectCutOff(List(frame), streamingResponse = true)
     }
 
     "map a strict 404 response to a failed stream" in {
