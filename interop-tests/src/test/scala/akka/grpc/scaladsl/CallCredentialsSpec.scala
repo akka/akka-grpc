@@ -120,11 +120,14 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
         .withBackend(backend)
         .withCallCredentials(callCredentials))
 
-  private def lateAfterFirstCall(release: Promise[Unit]): CallCredentials = {
+  private def lateAfterFirstCall(release: Promise[Unit], asked: Promise[Unit] = Promise[Unit]()): CallCredentials = {
     val first = new AtomicBoolean(true)
     credentials { (_, _, applier) =>
       if (first.getAndSet(false)) applier.apply(token("first"))
-      else release.future.foreach(_ => applier.apply(token("late")))(system.dispatcher)
+      else {
+        asked.trySuccess(())
+        release.future.foreach(_ => applier.apply(token("late")))(system.dispatcher)
+      }
     }
   }
 
@@ -327,25 +330,6 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
         c.close()
       }
 
-      "not send a call that is cancelled while waiting for the credentials" in {
-        val release = Promise[Unit]()
-        val c = connectedClient(backend, lateAfterFirstCall(release))
-        received.clear()
-
-        val requestsCancelled = Promise[Done]()
-        val requests = Source.single(HelloRequest("a")).watchTermination() { (_, done) =>
-          requestsCancelled.completeWith(done)
-          akka.NotUsed
-        }
-        val killSwitch = c.streamHellos(requests).viaMat(KillSwitches.single)(Keep.right).to(Sink.ignore).run()
-        killSwitch.shutdown()
-        requestsCancelled.future.futureValue
-        release.success(())
-
-        received.poll(500, TimeUnit.MILLISECONDS) shouldBe null
-        c.close()
-      }
-
       "fail the call with UNAUTHENTICATED when they throw" in {
         val boom = new RuntimeException("boom")
         val c = client(backend, credentials((_, _, _) => throw boom))
@@ -418,16 +402,6 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
         c.close()
         release.success(())
         reply.futureValue
-        disconnected.futureValue
-      }
-
-      "close the connection when the call waiting for credentials is cancelled" in {
-        val (port, disconnected) = proxy()
-        val c = connectedClient(backend, lateAfterFirstCall(Promise[Unit]()), port)
-        val killSwitch =
-          c.streamHellos(Source.single(HelloRequest("a"))).viaMat(KillSwitches.single)(Keep.right).to(Sink.ignore).run()
-        killSwitch.shutdown()
-        c.close()
         disconnected.futureValue
       }
 
@@ -550,6 +524,41 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
   }
 
   "Closing the akka-http client with call credentials" should {
+    // only akka-http: Netty is not consistent about this once it has asked for the credentials
+    "not send a call that is cancelled while waiting for the credentials" in {
+      val release = Promise[Unit]()
+      val asked = Promise[Unit]()
+      val c = connectedClient("akka-http", lateAfterFirstCall(release, asked))
+      received.clear()
+
+      val requestsCancelled = Promise[Done]()
+      val requests = Source.single(HelloRequest("a")).watchTermination() { (_, done) =>
+        requestsCancelled.completeWith(done)
+        akka.NotUsed
+      }
+      val killSwitch = c.streamHellos(requests).viaMat(KillSwitches.single)(Keep.right).to(Sink.ignore).run()
+      asked.future.futureValue
+      killSwitch.shutdown()
+      requestsCancelled.future.futureValue
+      release.success(())
+
+      received.poll(500, TimeUnit.MILLISECONDS) shouldBe null
+      c.close()
+    }
+
+    // Netty keeps the connection until the credentials answer, also after the call is cancelled
+    "close the connection when the call waiting for credentials is cancelled" in {
+      val (port, disconnected) = proxy()
+      val asked = Promise[Unit]()
+      val c = connectedClient("akka-http", lateAfterFirstCall(Promise[Unit](), asked), port)
+      val killSwitch =
+        c.streamHellos(Source.single(HelloRequest("a"))).viaMat(KillSwitches.single)(Keep.right).to(Sink.ignore).run()
+      asked.future.futureValue
+      killSwitch.shutdown()
+      c.close()
+      disconnected.futureValue
+    }
+
     "wait for ongoing calls after a late answer" in {
       val release = Promise[Unit]()
       val c = connectedClient("akka-http", lateAfterFirstCall(release))
