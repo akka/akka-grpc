@@ -117,6 +117,25 @@ Scala
 Java
 :  @@snip [GreeterClient.java](/plugin-tester-java/src/main/java/example/myapp/helloworld/LiftedGreeterClient.java) { #with-metadata }
 
+## Call credentials
+
+To add metadata that has to be computed for each call, such as a short-lived access token, set an
+`io.grpc.CallCredentials` with @apidoc[GrpcClientSettings] `withCallCredentials`. Both the Netty and the Akka HTTP
+backend ask it for metadata each time a request is sent, and add that to the request metadata.
+
+Closing the client does not wait for calls whose credentials have not answered yet. Those calls are still sent if the
+credentials answer later. The connection stays open until then.
+
+With the Akka HTTP backend:
+
+* While there are such calls, the future from `close()` also does not wait for other ongoing calls, so terminating
+  the actor system right after it can fail them.
+* A client that has not connected yet does not complete the calls that are ongoing when it is closed.
+* `RequestInfo.getTransportAttrs` is empty.
+* The `appExecutor` is the `akka.actor.default-blocking-io-dispatcher`.
+* Deadlines are not supported, so a call stays pending until the credentials call `apply` or `fail`, or you cancel a
+  server streaming or bidirectional streaming call.
+
 ## Rich error model
 
 Beyond status codes you can also use the [Rich error model](https://grpc.io/docs/guides/error/#richer-error-model).

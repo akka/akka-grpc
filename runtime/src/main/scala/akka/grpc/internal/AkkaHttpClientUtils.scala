@@ -6,9 +6,11 @@ package akka.grpc.internal
 
 import akka.actor.ClassicActorSystemProvider
 import akka.annotation.InternalApi
+import akka.dispatch.Dispatchers
 import akka.event.LoggingAdapter
 import akka.grpc.GrpcProtocol.GrpcProtocolReader
 import akka.grpc._
+import akka.grpc.scaladsl.MetadataEntry
 import akka.grpc.scaladsl.headers.PercentEncoding
 import akka.grpc.scaladsl.headers.{ Status => StatusHeader }
 import akka.http.scaladsl.model.HttpEntity.Chunk
@@ -35,14 +37,19 @@ import akka.stream.QueueOfferResult
 import akka.util.ByteString
 import akka.Done
 import akka.NotUsed
+import io.grpc.Attributes
+import io.grpc.CallCredentials
 import io.grpc.CallOptions
 import io.grpc.MethodDescriptor
+import io.grpc.SecurityLevel
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
 
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
@@ -56,6 +63,7 @@ import scala.concurrent.Future
 import scala.concurrent.Promise
 import scala.util.Failure
 import scala.util.Success
+import scala.util.Try
 
 /**
  * INTERNAL API
@@ -162,9 +170,13 @@ object AkkaHttpClientUtils {
         })(Keep.both)
         .run()
 
-    @volatile var closing = false
+    // the queue is only completed when no call still waits for its call credentials
+    val closing = new AtomicBoolean
+    val queueUsers = new AtomicInteger(1) // the open channel, plus each call with credentials until it is sent
+    val unansweredCalls = new AtomicInteger
+    val closedWhilePending = Promise[Done]()
 
-    def singleRequest(request: HttpRequest): Future[HttpResponse] = {
+    def singleRequest(request: HttpRequest, holdsQueue: Boolean): Future[HttpResponse] = {
       val p = Promise[HttpResponse]()
 
       def reject(status: Status): Future[HttpResponse] = {
@@ -184,13 +196,53 @@ object AkkaHttpClientUtils {
                   .withCause(ex)
                   .withDescription(s"Connection to ${settings.serviceName}:${settings.defaultPort} failed"))
           }
-        // a closing queue also drops, so check for that first
-        case Success(QueueOfferResult.Dropped) if !closing =>
+        // a completed queue also drops, which it cannot be while this call or another holds it open
+        case Success(QueueOfferResult.Dropped) if holdsQueue || queueUsers.get > 0 =>
           reject(
             Status.RESOURCE_EXHAUSTED.withDescription(
               s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)"))
         case Success(_)     => reject(closedStatus)
         case Failure(cause) => reject(closedStatus.withCause(cause))
+      }
+    }
+
+    // close() does not wait for credentials, which may never answer
+    val closed = Future.firstCompletedOf(List(doneFuture, closedWhilePending.future))
+    // may block, as grpc-java allows on its app executor
+    val credentialsExecutor = sys.classicSystem.dispatchers.lookup(Dispatchers.DefaultBlockingDispatcherId)
+
+    def releaseQueue(): Unit =
+      if (queueUsers.decrementAndGet() == 0) queue.complete()
+
+    def sendWithCredentials(
+        credentials: CallCredentials,
+        requestInfo: CallCredentials.RequestInfo,
+        callEnded: Future[Unit],
+        send: Try[List[(String, MetadataEntry)]] => Future[HttpResponse]): Future[HttpResponse] = {
+      def rejectClosed() =
+        send(Failure(callCredentialsFailure(Status.UNAVAILABLE.withDescription("The client is closed"))))
+
+      if (closing.get || queueUsers.getAndUpdate(n => if (n == 0) 0 else n + 1) == 0) rejectClosed()
+      else {
+        val answer = applyCallCredentials(credentials, requestInfo, credentialsExecutor, log)
+        val unanswered = !answer.isCompleted
+        if (unanswered) {
+          unansweredCalls.incrementAndGet()
+          if (closing.get) closedWhilePending.trySuccess(Done)
+        }
+        // a call that is cancelled must not wait for, or keep the queue open for, its credentials
+        val outcome = Promise[List[(String, MetadataEntry)]]()
+        answer.onComplete(outcome.tryComplete)(ExecutionContext.parasitic)
+        callEnded.onComplete { _ =>
+          if (!outcome.isCompleted) outcome.tryFailure(callCredentialsFailure(Status.CANCELLED))
+        }(ExecutionContext.parasitic)
+        outcome.future.transformWith { result =>
+          try send(result)
+          finally {
+            if (unanswered) unansweredCalls.decrementAndGet()
+            releaseQueue()
+          }
+        }(ExecutionContext.parasitic)
       }
     }
 
@@ -201,12 +253,13 @@ object AkkaHttpClientUtils {
       descriptor.getResponseMarshaller.asInstanceOf[WithProtobufSerializer[O]].protobufSerializer
 
     new InternalChannel() {
-      override def shutdown(): Unit = {
-        closing = true
-        queue.complete()
-      }
+      override def shutdown(): Unit =
+        if (closing.compareAndSet(false, true)) {
+          releaseQueue()
+          if (unansweredCalls.get > 0) closedWhilePending.trySuccess(Done)
+        }
 
-      override def done: Future[Done] = doneFuture
+      override def done: Future[Done] = closed
 
       override def invoke[I, O](
           request: I,
@@ -252,23 +305,100 @@ object AkkaHttpClientUtils {
         val scheme = if (settings.useTls) "https" else "http"
         // The request stream stops when the call ends, also when the server answered before it was complete
         val requestSwitch = KillSwitches.shared("grpc-request")
-        val httpRequest = GrpcRequestHelpers(
-          Uri(
-            s"${scheme}://${settings.overrideAuthority.getOrElse(settings.serviceName)}/" + descriptor.getFullMethodName),
-          GrpcEntityHelpers.metadataHeaders(headers.entries),
-          source.via(requestSwitch.flow))
-        responseToSource(
-          httpRequest.uri,
-          singleRequest(httpRequest),
-          deserializer,
-          streamingResponse,
-          settings.maxInboundMessageSize).watchTermination() { (metadata, done) =>
-          done.onComplete(_ => requestSwitch.shutdown())
-          metadata
+        val callEnded = Promise[Unit]()
+        val authority = settings.overrideAuthority.getOrElse(settings.serviceName)
+        val uri = Uri(s"${scheme}://${authority}/" + descriptor.getFullMethodName)
+
+        def send(metadata: List[(String, MetadataEntry)]): Future[HttpResponse] =
+          singleRequest(
+            GrpcRequestHelpers(uri, GrpcEntityHelpers.metadataHeaders(metadata), source.via(requestSwitch.flow)),
+            // a call with credentials holds the queue open until it is sent
+            holdsQueue = options.getCredentials != null)
+
+        val response = Option(options.getCredentials) match {
+          case None => send(headers.entries)
+          case Some(credentials) =>
+            val requestInfo = new CallCredentials.RequestInfo {
+              override def getMethodDescriptor: MethodDescriptor[_, _] = descriptor
+              override def getCallOptions: CallOptions = options
+              override def getSecurityLevel: SecurityLevel =
+                if (settings.useTls) SecurityLevel.PRIVACY_AND_INTEGRITY else SecurityLevel.NONE
+              override def getAuthority: String = authority
+              override def getTransportAttrs: Attributes = Attributes.EMPTY
+            }
+            sendWithCredentials(
+              credentials,
+              requestInfo,
+              callEnded.future,
+              {
+                case Success(fromCredentials) => send(headers.entries ++ fromCredentials)
+                case Failure(failure) =>
+                  source.runWith(Sink.cancelled)
+                  Future.failed(failure)
+              })
         }
+
+        responseToSource(uri, response, deserializer, streamingResponse, settings.maxInboundMessageSize)
+          .watchTermination() { (metadata, done) =>
+            done.onComplete { _ =>
+              callEnded.trySuccess(())
+              requestSwitch.shutdown()
+            }
+            metadata
+          }
       }
     }
   }
+
+  // with empty trailers, like Netty, so that getTrailers is not null
+  private def callCredentialsFailure(status: Status) = new StatusRuntimeException(status, new io.grpc.Metadata())
+
+  private def applyCallCredentials(
+      credentials: CallCredentials,
+      requestInfo: CallCredentials.RequestInfo,
+      appExecutor: Executor,
+      log: LoggingAdapter): Future[List[(String, MetadataEntry)]] = {
+    val result = Promise[List[(String, MetadataEntry)]]()
+
+    def alreadyCalled() = new IllegalStateException("apply() or fail() already called")
+
+    val applier = new CallCredentials.MetadataApplier {
+      override def apply(metadata: io.grpc.Metadata): Unit =
+        if (!result.trySuccess(MetadataImpl.scalaMetadataFromGoogleGrpcMetadata(metadata).asList))
+          throw alreadyCalled()
+
+      override def fail(status: Status): Unit = {
+        require(!status.isOk, "Cannot fail with OK status")
+        if (!result.tryFailure(callCredentialsFailure(replaceServerOnlyStatus(status))))
+          throw alreadyCalled()
+      }
+    }
+
+    try credentials.applyRequestMetadata(requestInfo, appExecutor, applier)
+    catch {
+      // any Throwable, as grpc-java does, for example a NoClassDefFoundError from a missing auth library
+      case e: Throwable =>
+        if (e.isInstanceOf[InterruptedException]) Thread.currentThread().interrupt()
+        val status = Status.UNAUTHENTICATED
+          .withDescription("Credentials should use fail() instead of throwing exceptions")
+          .withCause(e)
+        if (!result.tryFailure(callCredentialsFailure(status)))
+          log.warning(e, "Call credentials threw after calling apply() or fail()")
+    }
+    result.future
+  }
+
+  // Codes that grpc-java does not let call credentials use, see gRFC A54
+  private def replaceServerOnlyStatus(status: Status): Status =
+    status.getCode match {
+      case Status.Code.INVALID_ARGUMENT | Status.Code.NOT_FOUND | Status.Code.ALREADY_EXISTS |
+          Status.Code.FAILED_PRECONDITION | Status.Code.ABORTED | Status.Code.OUT_OF_RANGE | Status.Code.DATA_LOSS =>
+        Status.INTERNAL
+          .withDescription(
+            s"Inappropriate status code from call credentials: ${status.getCode} ${status.getDescription}")
+          .withCause(status.getCause)
+      case _ => status
+    }
 
   /**
    * INTERNAL API
