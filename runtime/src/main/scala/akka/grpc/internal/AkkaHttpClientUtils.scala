@@ -242,11 +242,9 @@ object AkkaHttpClientUtils {
           if (!outcome.isCompleted) outcome.tryFailure(callCredentialsFailure(Status.CANCELLED))
         }(ExecutionContext.parasitic)
         outcome.future.transformWith { result =>
+          if (unanswered) unansweredCalls.decrementAndGet()
           try send(result)
-          finally {
-            if (unanswered) unansweredCalls.decrementAndGet()
-            releaseQueue()
-          }
+          finally releaseQueue()
         }(ExecutionContext.parasitic)
       }
     }

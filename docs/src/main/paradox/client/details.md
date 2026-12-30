@@ -64,7 +64,8 @@ The Akka HTTP backed client always connects eagerly.
 The Akka HTTP backed client queues up to 4242 calls that wait to be sent, shared by all clients that use the same
 channel. Calls wait while the server is unreachable, or while the connection has no free HTTP/2 stream for them. When
 the queue is full, for example after a large burst of calls, new calls fail with status `RESOURCE_EXHAUSTED`. The
-Akka HTTP backed client does not apply deadlines, so a waiting call does not time out.
+Akka HTTP backed client does not apply deadlines, so a waiting call does not time out. Closing a client that has not
+connected yet does not complete the calls that are ongoing.
 
 ## Maximum message size
 
@@ -130,7 +131,8 @@ With the Akka HTTP backend:
 
 * While there are such calls, the future from `close()` also does not wait for other ongoing calls, so terminating
   the actor system right after it can fail them.
-* A client that has not connected yet does not complete the calls that are ongoing when it is closed.
+* A call joins the queue of @ref:[waiting calls](#waiting-calls) when its credentials answer. If many answer at once,
+  for example after a token refresh, the queue can fill up.
 * It asks for the metadata when the call is made, which can be before it has connected. A short-lived token can
   expire while the call waits to be sent.
 * `RequestInfo.getTransportAttrs` is empty.
