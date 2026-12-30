@@ -131,6 +131,7 @@ With the Akka HTTP backend:
 
 * While there are such calls, the future from `close()` also does not wait for other ongoing calls, so terminating
   the actor system right after it can fail them.
+* If the client has not connected yet when it is closed, such calls are not sent and never complete.
 * A call joins the queue of @ref:[waiting calls](#waiting-calls) when its credentials answer. If many answer at once,
   for example after a token refresh, the queue can fill up.
 * It asks for the metadata when the call is made, which can be before it has connected. A short-lived token can
