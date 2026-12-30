@@ -131,6 +131,8 @@ With the Akka HTTP backend:
 * While there are such calls, the future from `close()` also does not wait for other ongoing calls, so terminating
   the actor system right after it can fail them.
 * A client that has not connected yet does not complete the calls that are ongoing when it is closed.
+* It asks for the metadata when the call is made, which can be before it has connected. A short-lived token can
+  expire while the call waits to be sent.
 * `RequestInfo.getTransportAttrs` is empty.
 * The `appExecutor` is the `akka.actor.default-blocking-io-dispatcher`.
 * Deadlines are not supported, so a call stays pending until the credentials call `apply` or `fail`, or you cancel a

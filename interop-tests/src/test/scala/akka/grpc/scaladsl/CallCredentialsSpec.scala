@@ -15,6 +15,7 @@ import scala.concurrent.duration._
 
 import akka.Done
 import akka.actor.ActorSystem
+import akka.event.Logging
 import akka.grpc.GrpcClientSettings
 import akka.grpc.SSLContextUtils
 import akka.http.scaladsl.{ ConnectionContext, Http }
@@ -22,7 +23,7 @@ import akka.http.scaladsl.model.HttpRequest
 import akka.pki.pem.{ DERPrivateKeyLoader, PEMDecoder }
 import akka.stream.KillSwitches
 import akka.stream.scaladsl.{ Keep, Sink, Source, Tcp }
-import akka.testkit.TestKit
+import akka.testkit.{ TestKit, TestProbe }
 import akka.util.ByteString
 import com.typesafe.config.ConfigFactory
 import example.myapp.helloworld.grpc.helloworld._
@@ -589,6 +590,34 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
       closeCalled.countDown()
       reply.futureValue
       expectCloseToWaitFor(closed, stream)
+    }
+  }
+
+  "Call credentials that throw with the akka-http client" should {
+    "keep the interrupt flag of the thread" in {
+      val c = client("akka-http", credentials((_, _, _) => throw new InterruptedException("stop")))
+      val reply = c.sayHello(HelloRequest("a"))
+      Thread.interrupted() shouldBe true
+      status(reply.failed.futureValue).getCode shouldBe Status.Code.UNAUTHENTICATED
+      c.close()
+    }
+
+    "only log a warning when they have already applied their metadata" in {
+      val warnings = TestProbe()
+      system.eventStream.subscribe(warnings.ref, classOf[Logging.Warning])
+      val c = client(
+        "akka-http",
+        credentials { (_, _, applier) =>
+          applier.apply(token("secret"))
+          throw new IllegalStateException("after apply")
+        })
+
+      c.sayHello(HelloRequest("a")).futureValue
+      warnings.fishForSpecificMessage() {
+        case w: Logging.Warning if w.message == "Call credentials threw after calling apply() or fail()" => w
+      }
+      system.eventStream.unsubscribe(warnings.ref)
+      c.close()
     }
   }
 
