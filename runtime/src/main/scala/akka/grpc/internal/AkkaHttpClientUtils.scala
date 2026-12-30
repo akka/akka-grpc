@@ -31,6 +31,7 @@ import akka.stream.FlowShape
 import akka.stream.KillSwitches
 import akka.stream.Materializer
 import akka.stream.OverflowStrategy
+import akka.stream.QueueOfferResult
 import akka.util.ByteString
 import akka.Done
 import akka.NotUsed
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
+import scala.annotation.nowarn
 import scala.collection.immutable
 import scala.jdk.FutureConverters.FutureOps
 import scala.concurrent.duration._
@@ -147,9 +149,12 @@ object AkkaHttpClientUtils {
       })
     }
 
+    val maxQueuedRequests = 4242
+    // Not Source.queue(size), which also counts the calls that the stream has not yet had a chance to take,
+    // and so rejects a burst from several threads although the server has free streams
     val (queue, doneFuture) =
       Source
-        .queue[HttpRequest](4242, OverflowStrategy.fail)
+        .queue[HttpRequest](maxQueuedRequests, OverflowStrategy.dropNew: @nowarn("msg=deprecated"))
         .via(cancelFailed)
         .via(http2client)
         .toMat(Sink.foreach { res =>
@@ -157,14 +162,35 @@ object AkkaHttpClientUtils {
         })(Keep.both)
         .run()
 
+    @volatile var closing = false
+
     def singleRequest(request: HttpRequest): Future[HttpResponse] = {
       val p = Promise[HttpResponse]()
-      queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))).flatMap(_ => p.future).recover {
-        case ex: RuntimeException if ex.getMessage.contains("Connection failed") =>
-          throw new GrpcServiceException(
-            Status.UNAVAILABLE
-              .withCause(ex)
-              .withDescription(s"Connection to ${settings.serviceName}:${settings.defaultPort} failed"))
+
+      def reject(status: Status): Future[HttpResponse] = {
+        // not discardBytes(), which would consume a request stream that may never complete
+        request.entity.dataBytes.runWith(Sink.cancelled)
+        Future.failed(new GrpcServiceException(status))
+      }
+
+      def closedStatus = Status.UNAVAILABLE.withDescription("The client is closed")
+
+      queue.offer(request.addAttribute(ResponsePromise.Key, ResponsePromise(p))).transformWith {
+        case Success(QueueOfferResult.Enqueued) =>
+          p.future.recover {
+            case ex: RuntimeException if ex.getMessage.contains("Connection failed") =>
+              throw new GrpcServiceException(
+                Status.UNAVAILABLE
+                  .withCause(ex)
+                  .withDescription(s"Connection to ${settings.serviceName}:${settings.defaultPort} failed"))
+          }
+        // a closing queue also drops, so check for that first
+        case Success(QueueOfferResult.Dropped) if !closing =>
+          reject(
+            Status.RESOURCE_EXHAUSTED.withDescription(
+              s"Too many calls waiting to be sent to ${settings.serviceName} (limit $maxQueuedRequests)"))
+        case Success(_)     => reject(closedStatus)
+        case Failure(cause) => reject(closedStatus.withCause(cause))
       }
     }
 
@@ -175,7 +201,10 @@ object AkkaHttpClientUtils {
       descriptor.getResponseMarshaller.asInstanceOf[WithProtobufSerializer[O]].protobufSerializer
 
     new InternalChannel() {
-      override def shutdown(): Unit = queue.complete()
+      override def shutdown(): Unit = {
+        closing = true
+        queue.complete()
+      }
 
       override def done: Future[Done] = doneFuture
 
