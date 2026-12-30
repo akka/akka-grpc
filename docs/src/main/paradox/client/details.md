@@ -64,7 +64,8 @@ The Akka HTTP backed client always connects eagerly.
 The Akka HTTP backed client queues up to 4242 calls that wait to be sent, shared by all clients that use the same
 channel. Calls wait while the server is unreachable, or while the connection has no free HTTP/2 stream for them. When
 the queue is full, for example after a large burst of calls, new calls fail with status `RESOURCE_EXHAUSTED`. The
-Akka HTTP backed client does not apply deadlines, so a waiting call does not time out.
+Akka HTTP backed client does not apply deadlines, so a waiting call does not time out. Closing a client that has not
+connected yet does not complete the calls that are ongoing.
 
 ## Maximum message size
 
@@ -116,6 +117,29 @@ Scala
 
 Java
 :  @@snip [GreeterClient.java](/plugin-tester-java/src/main/java/example/myapp/helloworld/LiftedGreeterClient.java) { #with-metadata }
+
+## Call credentials
+
+To add metadata that has to be computed for each call, such as a short-lived access token, set an
+`io.grpc.CallCredentials` with @apidoc[GrpcClientSettings] `withCallCredentials`. Both the Netty and the Akka HTTP
+backend ask it for metadata each time a request is sent, and add that to the request metadata.
+
+Closing the client does not wait for calls whose credentials have not answered yet. Those calls are still sent if the
+credentials answer later. The connection stays open until then.
+
+With the Akka HTTP backend:
+
+* While there are such calls, the future from `close()` also does not wait for other ongoing calls, so terminating
+  the actor system right after it can fail them.
+* If the client has not connected yet when it is closed, such calls are not sent and never complete.
+* A call joins the queue of @ref:[waiting calls](#waiting-calls) when its credentials answer. If many answer at once,
+  for example after a token refresh, the queue can fill up.
+* It asks for the metadata when the call is made, which can be before it has connected. A short-lived token can
+  expire while the call waits to be sent.
+* `RequestInfo.getTransportAttrs` is empty.
+* The `appExecutor` is the `akka.actor.default-blocking-io-dispatcher`.
+* Deadlines are not supported, so a call stays pending until the credentials call `apply` or `fail`, or you cancel a
+  server streaming or bidirectional streaming call.
 
 ## Rich error model
 
