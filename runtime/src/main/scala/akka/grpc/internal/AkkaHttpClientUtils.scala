@@ -43,6 +43,7 @@ import io.grpc.StatusRuntimeException
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
@@ -54,6 +55,7 @@ import scala.concurrent.duration._
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.Promise
+import scala.util.control.NonFatal
 import scala.util.Failure
 import scala.util.Success
 
@@ -294,9 +296,14 @@ object AkkaHttpClientUtils {
               case Success(codec) =>
                 implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newClientReader(codec, maxMessageSize)
                 val trailerPromise = Promise[immutable.Seq[HttpHeader]]()
+                val entityFailed = new AtomicBoolean
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =
-                  trailerPromise.future.flatMap(trailers => parseResponseStatus(requestUri, response, trailers))
+                  trailerPromise.future.flatMap { trailers =>
+                    // a failed entity fails the stream itself, a missing grpc-status must not overtake that
+                    if (entityFailed.get) Future.unit
+                    else parseResponseStatus(requestUri, response, trailers)
+                  }
 
                 val responseData =
                   response.entity match {
@@ -310,7 +317,19 @@ object AkkaHttpClientUtils {
                             ByteString.empty
                         }
                         .watchTermination()((_, done) =>
-                          done.onComplete(_ => trailerPromise.trySuccess(immutable.Seq.empty)))
+                          done.onComplete { result =>
+                            if (result.isFailure) entityFailed.set(true)
+                            trailerPromise.trySuccess(immutable.Seq.empty)
+                          })
+                        // the response was cut off, such as by a stream reset or a closed connection
+                        .mapError {
+                          case NonFatal(cause) =>
+                            new StatusRuntimeException(
+                              Status.UNAVAILABLE
+                                .withCause(cause)
+                                .withDescription("The response was not completed")
+                                .augmentDescription(s"When calling rpc service: ${requestUri.toString()}"))
+                        }
                     case Strict(_, data) =>
                       val rawTrailers = response.attribute(AttributeKeys.trailer).map(_.headers).getOrElse(Seq.empty)
                       val trailers = rawTrailers.map(h => RawHeader(h._1, h._2))
