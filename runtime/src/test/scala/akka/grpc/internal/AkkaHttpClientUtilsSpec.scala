@@ -13,10 +13,12 @@ import akka.http.scaladsl.model._
 import akka.http.scaladsl.model.HttpEntity.Strict
 import akka.http.scaladsl.model.StatusCodes._
 import akka.http.scaladsl.model.headers.RawHeader
-import akka.stream.scaladsl.{ Sink, Source }
+import akka.stream.Materializer
+import akka.stream.scaladsl.{ Keep, Sink, Source }
 import akka.stream.testkit.scaladsl.TestSink
 import akka.testkit.TestKit
 import akka.util.ByteString
+import com.typesafe.config.ConfigFactory
 import io.grpc.{ Metadata, Status, StatusRuntimeException }
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
@@ -91,9 +93,10 @@ class AkkaHttpClientUtilsSpec
           Source(received.map(Right(_)) :+ Left(cause)).map(data => HttpEntity.Chunk(data.fold(throw _, identity)))
         val response =
           Future.successful(HttpResponse(OK, entity = HttpEntity.Chunked(GrpcProtocolNative.contentType, chunks)))
-        val probe = AkkaHttpClientUtils
+        val (metadata, probe) = AkkaHttpClientUtils
           .responseToSource(requestUri, response, bytesDeserializer, streamingResponse)
-          .runWith(TestSink[ByteString]())
+          .toMat(TestSink[ByteString]())(Keep.both)
+          .run()
         probe.request(10)
 
         withClue(s"received $received, streaming $streamingResponse") {
@@ -105,6 +108,7 @@ class AkkaHttpClientUtilsSpec
           status.getCause shouldBe cause
           status.getDescription should include("The response was not completed")
           status.getDescription should include("example.com")
+          metadata.futureValue.trailers.futureValue.asList shouldBe empty
         }
       }
 
@@ -116,6 +120,33 @@ class AkkaHttpClientUtilsSpec
       }
       // only streaming: a unary call succeeds once it has the message, without waiting for the status
       expectCutOff(List(frame), streamingResponse = true)
+    }
+
+    "not let the missing grpc-status of a cut-off response win over UNAVAILABLE" in {
+      // makes the interpreter yield between events, so that the two failures can overtake each other
+      val yielding = ActorSystem(
+        "AkkaHttpClientUtilsSpecYielding",
+        ConfigFactory.parseString("akka.stream.materializer.sync-processing-limit = 1"))
+      try {
+        val mat = Materializer(yielding)
+        val failures = (1 to 500).map { _ =>
+          val chunks = Source
+            .single(Right(ByteString.empty))
+            .concat(Source.single(Left(new RuntimeException("cut off"))))
+            .map(data => HttpEntity.Chunk(data.fold(throw _, identity)))
+          val response =
+            Future.successful(HttpResponse(OK, entity = HttpEntity.Chunked(GrpcProtocolNative.contentType, chunks)))
+          AkkaHttpClientUtils
+            .responseToSource(Uri("https://example.com/Service/Method"), response, bytesDeserializer, true)(
+              yielding.dispatcher,
+              mat)
+            .runWith(Sink.ignore)(mat)
+            .failed
+            .futureValue
+        }
+        failures.map(_.asInstanceOf[StatusRuntimeException].getStatus.getCode).distinct shouldBe Seq(
+          Status.Code.UNAVAILABLE)
+      } finally TestKit.shutdownActorSystem(yielding)
     }
 
     "succeed a unary call whose response is cut off after the message" in {

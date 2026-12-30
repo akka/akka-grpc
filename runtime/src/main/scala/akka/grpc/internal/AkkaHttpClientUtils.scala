@@ -42,6 +42,7 @@ import io.grpc.StatusRuntimeException
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
@@ -266,9 +267,14 @@ object AkkaHttpClientUtils {
               case Success(codec) =>
                 implicit val reader: GrpcProtocolReader = GrpcProtocolNative.newClientReader(codec, maxMessageSize)
                 val trailerPromise = Promise[immutable.Seq[HttpHeader]]()
+                val entityFailed = new AtomicBoolean
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =
-                  trailerPromise.future.flatMap(trailers => parseResponseStatus(requestUri, response, trailers))
+                  trailerPromise.future.flatMap { trailers =>
+                    // a failed entity fails the stream itself, a missing grpc-status must not overtake that
+                    if (entityFailed.get) Future.unit
+                    else parseResponseStatus(requestUri, response, trailers)
+                  }
 
                 val responseData =
                   response.entity match {
@@ -282,7 +288,10 @@ object AkkaHttpClientUtils {
                             ByteString.empty
                         }
                         .watchTermination()((_, done) =>
-                          done.onComplete(_ => trailerPromise.trySuccess(immutable.Seq.empty)))
+                          done.onComplete { result =>
+                            if (result.isFailure) entityFailed.set(true)
+                            trailerPromise.trySuccess(immutable.Seq.empty)
+                          })
                         // the response was cut off, such as by a stream reset or a closed connection
                         .mapError {
                           case NonFatal(cause) =>
