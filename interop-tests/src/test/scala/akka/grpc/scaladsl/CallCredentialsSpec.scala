@@ -561,9 +561,14 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
 
     "report a full queue, not a closed client, when a late call does not fit" in {
       val release = Promise[Unit]()
+      val first = new AtomicBoolean(true)
+      // only the first call waits, so only that one keeps the queue open
+      val lateFirst = credentials { (_, _, applier) =>
+        if (first.getAndSet(false)) release.future.foreach(_ => applier.apply(token("late")))(system.dispatcher)
+        else applier.apply(token("secret"))
+      }
       // nothing listens on the port, so calls stay queued
-      val c = client("akka-http", lateAfterFirstCall(release), port = 1)
-      c.sayHello(HelloRequest("first"))
+      val c = client("akka-http", lateFirst, port = 1)
       val late = c.sayHello(HelloRequest("late"))
       // more than the queue holds
       Vector.fill(5000)(c.sayHello(HelloRequest("waiting")))
@@ -573,6 +578,32 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
         .asInstanceOf[StatusRuntimeException]
         .getStatus
         .getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+    }
+
+    "wait for ongoing calls when closed while a late call is being sent" in {
+      val block = new AtomicBoolean(false)
+      val waiting = Promise[CallCredentials.MetadataApplier]()
+      val c = client(
+        "akka-http",
+        credentials { (_, _, applier) =>
+          if (block.get) waiting.success(applier) else applier.apply(token("secret"))
+        })
+      val stream = openStream(c)
+      block.set(true)
+      val sending = Promise[Unit]()
+      val closeCalled = new CountDownLatch(1)
+      // a failed call runs its request stream while it is being sent
+      c.itKeepsTalking(Source.single(HelloRequest("b")).mapMaterializedValue { notUsed =>
+        sending.success(())
+        closeCalled.await(10, TimeUnit.SECONDS)
+        notUsed
+      })
+      val applier = waiting.future.futureValue
+      Future(applier.fail(Status.UNAUTHENTICATED))(system.dispatcher)
+      sending.future.futureValue
+      val closed = c.close()
+      closeCalled.countDown()
+      expectCloseToWaitFor(closed, stream)
     }
 
     "wait for ongoing calls after a late answer" in {
