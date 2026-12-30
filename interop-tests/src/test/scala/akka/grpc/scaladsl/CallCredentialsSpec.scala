@@ -559,6 +559,22 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
       disconnected.futureValue
     }
 
+    "report a full queue, not a closed client, when a late call does not fit" in {
+      val release = Promise[Unit]()
+      // nothing listens on the port, so calls stay queued
+      val c = client("akka-http", lateAfterFirstCall(release), port = 1)
+      c.sayHello(HelloRequest("first"))
+      val late = c.sayHello(HelloRequest("late"))
+      // more than the queue holds
+      Vector.fill(5000)(c.sayHello(HelloRequest("waiting")))
+      c.close()
+      release.success(())
+      late.failed.futureValue
+        .asInstanceOf[StatusRuntimeException]
+        .getStatus
+        .getCode shouldBe Status.Code.RESOURCE_EXHAUSTED
+    }
+
     "wait for ongoing calls after a late answer" in {
       val release = Promise[Unit]()
       val c = connectedClient("akka-http", lateAfterFirstCall(release))
