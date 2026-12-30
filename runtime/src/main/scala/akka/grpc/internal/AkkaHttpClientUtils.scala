@@ -211,6 +211,10 @@ object AkkaHttpClientUtils {
     // may block, as grpc-java allows on its app executor
     val credentialsExecutor = sys.classicSystem.dispatchers.lookup(Dispatchers.DefaultBlockingDispatcherId)
 
+    // false once the queue is completed
+    def tryAcquireQueue(): Boolean =
+      queueUsers.getAndUpdate(n => if (n == 0) 0 else n + 1) > 0
+
     def releaseQueue(): Unit =
       if (queueUsers.decrementAndGet() == 0) queue.complete()
 
@@ -222,7 +226,7 @@ object AkkaHttpClientUtils {
       def rejectClosed() =
         send(Failure(callCredentialsFailure(Status.UNAVAILABLE.withDescription("The client is closed"))))
 
-      if (closing.get || queueUsers.getAndUpdate(n => if (n == 0) 0 else n + 1) == 0) rejectClosed()
+      if (closing.get || !tryAcquireQueue()) rejectClosed()
       else {
         val answer = applyCallCredentials(credentials, requestInfo, credentialsExecutor, log)
         val unanswered = !answer.isCompleted
@@ -234,6 +238,7 @@ object AkkaHttpClientUtils {
         val outcome = Promise[List[(String, MetadataEntry)]]()
         answer.onComplete(outcome.tryComplete)(ExecutionContext.parasitic)
         callEnded.onComplete { _ =>
+          // usually completed, do not create the exception then
           if (!outcome.isCompleted) outcome.tryFailure(callCredentialsFailure(Status.CANCELLED))
         }(ExecutionContext.parasitic)
         outcome.future.transformWith { result =>
@@ -316,6 +321,7 @@ object AkkaHttpClientUtils {
             holdsQueue = options.getCredentials != null)
 
         val response = Option(options.getCredentials) match {
+          // no closed check: a generated client uses credentials for all of its calls or for none
           case None => send(headers.entries)
           case Some(credentials) =>
             val requestInfo = new CallCredentials.RequestInfo {
@@ -374,16 +380,21 @@ object AkkaHttpClientUtils {
       }
     }
 
+    def threw(e: Throwable): Unit = {
+      val status = Status.UNAUTHENTICATED
+        .withDescription("Credentials should use fail() instead of throwing exceptions")
+        .withCause(e)
+      if (!result.tryFailure(callCredentialsFailure(status)))
+        log.warning(e, "Call credentials threw after calling apply() or fail()")
+    }
+
     try credentials.applyRequestMetadata(requestInfo, appExecutor, applier)
     catch {
+      case e: InterruptedException =>
+        Thread.currentThread().interrupt()
+        threw(e)
       // any Throwable, as grpc-java does, for example a NoClassDefFoundError from a missing auth library
-      case e: Throwable =>
-        if (e.isInstanceOf[InterruptedException]) Thread.currentThread().interrupt()
-        val status = Status.UNAUTHENTICATED
-          .withDescription("Credentials should use fail() instead of throwing exceptions")
-          .withCause(e)
-        if (!result.tryFailure(callCredentialsFailure(status)))
-          log.warning(e, "Call credentials threw after calling apply() or fail()")
+      case e: Throwable => threw(e)
     }
     result.future
   }

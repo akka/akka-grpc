@@ -7,7 +7,7 @@ package akka.grpc.scaladsl
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.util.concurrent.{ CountDownLatch, Executor, LinkedBlockingQueue, TimeUnit }
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{ AtomicBoolean, AtomicInteger }
 import javax.net.ssl.{ KeyManagerFactory, SSLContext }
 
 import scala.concurrent.{ Future, Promise }
@@ -206,12 +206,11 @@ class CallCredentialsSpec extends AnyWordSpec with Matchers with BeforeAndAfterA
 
       "be applied for each call" in {
         received.clear()
-        var calls = 0
+        val calls = new AtomicInteger
         val c = client(
           backend,
           credentials { (_, _, applier) =>
-            calls += 1
-            applier.apply(token(s"token-$calls"))
+            applier.apply(token(s"token-${calls.incrementAndGet()}"))
           })
 
         c.sayHello(HelloRequest("a")).futureValue
