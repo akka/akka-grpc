@@ -70,6 +70,12 @@ it reports `CANCELLED` when a compressed message is over the limit after decompr
 
 A limit set through `channelBuilderOverrides` takes precedence over this setting.
 
+## Cut-off responses
+
+A response can fail after its headers have arrived, for example because the server resets the stream. The Akka HTTP
+backend then fails the call with status `UNAVAILABLE`, with the transport exception as the cause of the status. A unary
+call that has already received the response message succeeds.
+
 ## Load balancing
 
 When multiple endpoints are discovered for a gRPC client, currently one is

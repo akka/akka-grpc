@@ -64,19 +64,20 @@ class CutOffResponseEndToEndSpec
           .withTls(false)
           .withBackend("akka-http"))
 
-      val responses =
-        client
-          .serverReflectionInfo(Source.single(ServerReflectionRequest()))
-          .runWith(TestSink[ServerReflectionResponse]())
-      responses.requestNext()
-      cut.failure(new RuntimeException("cut off"))
+      try {
+        val responses =
+          client
+            .serverReflectionInfo(Source.single(ServerReflectionRequest()))
+            .runWith(TestSink[ServerReflectionResponse]())
+        responses.requestNext()
+        cut.failure(new RuntimeException("cut off"))
 
-      val failure = responses.request(1).expectError()
-      failure shouldBe a[StatusRuntimeException]
-      val status = failure.asInstanceOf[StatusRuntimeException].getStatus
-      status.getCode should be(Status.Code.UNAVAILABLE)
-      status.getCause shouldBe a[PeerClosedStreamException]
-      client.close()
+        val failure = responses.request(1).expectError()
+        failure shouldBe a[StatusRuntimeException]
+        val status = failure.asInstanceOf[StatusRuntimeException].getStatus
+        status.getCode should be(Status.Code.UNAVAILABLE)
+        status.getCause shouldBe a[PeerClosedStreamException]
+      } finally client.close()
     }
   }
 

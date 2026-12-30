@@ -13,7 +13,7 @@ import akka.http.scaladsl.model._
 import akka.http.scaladsl.model.HttpEntity.Strict
 import akka.http.scaladsl.model.StatusCodes._
 import akka.http.scaladsl.model.headers.RawHeader
-import akka.stream.scaladsl.Source
+import akka.stream.scaladsl.{ Sink, Source }
 import akka.stream.testkit.scaladsl.TestSink
 import akka.testkit.TestKit
 import akka.util.ByteString
@@ -116,6 +116,19 @@ class AkkaHttpClientUtilsSpec
       }
       // only streaming: a unary call succeeds once it has the message, without waiting for the status
       expectCutOff(List(frame), streamingResponse = true)
+    }
+
+    "succeed a unary call whose response is cut off after the message" in {
+      val frame = AbstractGrpcProtocol.encodeFrameData(ByteString("message"), false, false)
+      val chunks = Source(List(Right(frame), Left(new RuntimeException("cut off")))).map(data =>
+        HttpEntity.Chunk(data.fold(throw _, identity)))
+      val response =
+        Future.successful(HttpResponse(OK, entity = HttpEntity.Chunked(GrpcProtocolNative.contentType, chunks)))
+
+      AkkaHttpClientUtils
+        .responseToSource(Uri("https://example.com/GuestExeSample/GrpcHello"), response, bytesDeserializer, false)
+        .runWith(Sink.head)
+        .futureValue shouldBe ByteString("message")
     }
 
     "map a strict 404 response to a failed stream" in {
