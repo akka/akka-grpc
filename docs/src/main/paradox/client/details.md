@@ -74,7 +74,7 @@ A limit set through `channelBuilderOverrides` takes precedence over this setting
 
 A response can fail after its headers have arrived, for example because the server resets the stream. The Akka HTTP
 backend then fails the call with status `UNAVAILABLE`, with the transport exception as the cause of the status. A call
-with a single response succeeds if it has already received that response.
+with a single response can still succeed if it has already received that response.
 
 ## Load balancing
 
