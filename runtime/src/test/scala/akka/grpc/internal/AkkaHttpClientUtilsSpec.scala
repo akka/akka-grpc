@@ -149,6 +149,20 @@ class AkkaHttpClientUtilsSpec
       } finally TestKit.shutdownActorSystem(yielding)
     }
 
+    "fail a chunked response that ends without grpc-status" in {
+      val frame = AbstractGrpcProtocol.encodeFrameData(ByteString("message"), false, false)
+      val chunks = Source.single(HttpEntity.Chunk(frame))
+      val response =
+        Future.successful(HttpResponse(OK, entity = HttpEntity.Chunked(GrpcProtocolNative.contentType, chunks)))
+
+      val failure = AkkaHttpClientUtils
+        .responseToSource(Uri("https://example.com/Service/Method"), response, bytesDeserializer, true)
+        .runWith(Sink.ignore)
+        .failed
+        .futureValue
+      failure.asInstanceOf[StatusRuntimeException].getStatus.getCode shouldBe Status.Code.UNKNOWN
+    }
+
     "succeed a unary call whose response is cut off after the message" in {
       val frame = AbstractGrpcProtocol.encodeFrameData(ByteString("message"), false, false)
       val chunks = Source(List(Right(frame), Left(new RuntimeException("cut off")))).map(data =>

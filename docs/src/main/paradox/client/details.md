@@ -73,8 +73,8 @@ A limit set through `channelBuilderOverrides` takes precedence over this setting
 ## Cut-off responses
 
 A response can fail after its headers have arrived, for example because the server resets the stream. The Akka HTTP
-backend then fails the call with status `UNAVAILABLE`, with the transport exception as the cause of the status. A unary
-call that has already received the response message succeeds.
+backend then fails the call with status `UNAVAILABLE`, with the transport exception as the cause of the status. A call
+with a single response succeeds if it has already received that response.
 
 ## Load balancing
 
